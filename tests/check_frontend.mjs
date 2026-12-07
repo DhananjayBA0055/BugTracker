@@ -72,7 +72,7 @@ vm.runInContext(fs.readFileSync('app/static/v9.js','utf8'),context);
 vm.runInContext(`state.user={id:1,name:'Jamie Doe',email:'jamie@example.com',role:'manager'};state.loginTime='2026-12-07T16:35:00+05:30';shell()`,context);
 const topActions=nodes.get('.top-actions').innerHTML;
 assert.match(topActions,/Login Time/);assert.match(topActions,/datetime="2026-12-07T16:35:00\+05:30"/);
-assert.match(topActions,/Jamie Doe/);assert.match(topActions,/aria-haspopup="menu"/);assert.match(topActions,/role="menu"/);
+assert.match(topActions,/Jamie Doe/);assert.match(topActions,/<small>Manager<\/small>/);assert.match(topActions,/aria-haspopup="menu"/);assert.match(topActions,/role="menu"/);
 assert.match(topActions,/role="menuitem" data-page="settings"/);assert.match(topActions,/fa-gear/);
 assert.match(topActions,/role="menuitem" data-action="logout"/);assert.match(topActions,/fa-right-from-bracket/);
 const iconClasses=new Set(['fa-eye']),toggleAttributes={};
