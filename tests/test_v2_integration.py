@@ -14,14 +14,14 @@ PASSWORD='Disposable-Test-Password-456!'
 def env():
     import app.main as m
     old=m.DB_URL;m.DB_URL=os.environ['TEST_DATABASE_URL'];m.COOKIE_SECURE=False;m.MFA_REQUIRED=False  # legacy suites log in with a password only; MFA has its own tests below
-    os.environ.update(ADMIN_EMAIL='qa-admin@example.com',ADMIN_PASSWORD=PASSWORD,SETTINGS_ENCRYPTION_KEY=Fernet.generate_key().decode())
+    os.environ.update(ADMIN_EMAIL='qa-admin@bancapp.in',ADMIN_PASSWORD=PASSWORD,SETTINGS_ENCRYPTION_KEY=Fernet.generate_key().decode())
     with m.db() as c:assert c.execute("SELECT count(*) AS n FROM information_schema.tables WHERE table_schema='public'").fetchone()['n']==0,'Use an EMPTY disposable database'
     with TestClient(m.app) as admin:
-        r=admin.post('/api/login',json={'email':'qa-admin@example.com','password':PASSWORD});assert r.status_code==200,r.text
+        r=admin.post('/api/login',json={'email':'qa-admin@bancapp.in','password':PASSWORD});assert r.status_code==200,r.text
         admin.headers['X-CSRF-Token']=r.json()['csrf'];people={};clients={}
         for role in ['product_developer','process_developer','process_designer','quality_analyst','manager','admin','client']:
-            r=admin.post('/api/users',json={'name':'QA '+role,'email':role+'@example.com','role':role,'password':PASSWORD,'clients':['FCB'] if role=='client' else []});assert r.status_code==201,r.text;people[role]=r.json()
-            client=TestClient(m.app);r=client.post('/api/login',json={'email':role+'@example.com','password':PASSWORD});assert r.status_code==200
+            r=admin.post('/api/users',json={'name':'QA '+role,'email':role+'@bancapp.in','role':role,'password':PASSWORD,'clients':['FCB'] if role=='client' else []});assert r.status_code==201,r.text;people[role]=r.json()
+            client=TestClient(m.app);r=client.post('/api/login',json={'email':role+'@bancapp.in','password':PASSWORD});assert r.status_code==200
             client.headers['X-CSRF-Token']=r.json()['csrf'];clients[role]=client
         yield {'admin':admin,'people':people,'clients':clients,'main':m}
         for c in clients.values():c.close()
@@ -389,9 +389,9 @@ def test_disabling_event_cancels_queued_notifications(env,notification_config):
 def test_template_editor_permission_cannot_change_delivery_policy(env,notification_config):
     from copy import deepcopy
     draft,save=notification_config;save(draft)
-    r=env['admin'].post('/api/users',json={'name':'Template Editor','email':'template.editor@example.com','role':'product_developer','permissions':{'edit_notification_templates':True},'password':PASSWORD});assert r.status_code==201
+    r=env['admin'].post('/api/users',json={'name':'Template Editor','email':'template.editor@bancapp.in','role':'product_developer','permissions':{'edit_notification_templates':True},'password':PASSWORD});assert r.status_code==201
     with TestClient(env['main'].app) as editor:
-        r=editor.post('/api/login',json={'email':'template.editor@example.com','password':PASSWORD});editor.headers['X-CSRF-Token']=r.json()['csrf'];p=editor.get('/api/notification-centre').json()['policy'];p['templates']['comment']['body']='Editor text {{issue_id}}'
+        r=editor.post('/api/login',json={'email':'template.editor@bancapp.in','password':PASSWORD});editor.headers['X-CSRF-Token']=r.json()['csrf'];p=editor.get('/api/notification-centre').json()['policy'];p['templates']['comment']['body']='Editor text {{issue_id}}'
         assert editor.put('/api/notification-centre',json={'revision':p['revision'],'policy':p}).status_code==200
         p=editor.get('/api/notification-centre').json()['policy'];p['defaults']['comment'].update(enabled=True,frequency='weekly');assert editor.put('/api/notification-centre',json={'revision':p['revision'],'policy':p}).status_code==403
 
@@ -426,7 +426,7 @@ def set_mail(m,enabled):
     return old
 
 def new_user(mfa,name,role='product_developer'):
-    r=mfa['admin'].post('/api/users',json={'name':name,'email':name.lower().replace(' ','.')+'@example.com','role':role,'password':PASSWORD});assert r.status_code==201,r.text
+    r=mfa['admin'].post('/api/users',json={'name':name,'email':name.lower().replace(' ','.')+'@bancapp.in','role':role,'password':PASSWORD});assert r.status_code==201,r.text
     return r.json()
 def fresh(mfa):
     from fastapi.testclient import TestClient
@@ -447,7 +447,7 @@ def test_totp_matches_rfc6238_vectors():
     assert A.check_totp(secret,'28708',now=59) is None
 
 def test_password_is_only_the_first_factor_and_first_login_enrols_authenticator(mfa):
-    new_user(mfa,'Mfa One');client=fresh(mfa);email='mfa.one@example.com'
+    new_user(mfa,'Mfa One');client=fresh(mfa);email='mfa.one@bancapp.in'
     r=password_login(client,email);body=r.json();assert r.status_code==200 and body['mfa']=='enroll' and 'user' not in body and 'csrf' not in body
     assert 'tracker_session' not in client.cookies and client.get('/api/me').status_code==401        # no session yet
     ch=body['challenge'];e=client.post('/api/auth/mfa/enroll',json={'challenge':ch}).json()
@@ -465,7 +465,7 @@ def test_password_is_only_the_first_factor_and_first_login_enrols_authenticator(
     assert all('mfa_secret' not in u for u in mfa['admin'].get('/api/users').json())
 
 def test_returning_login_needs_fresh_code_and_blocks_replay_and_recovery_reuse(mfa):
-    new_user(mfa,'Mfa Two');email='mfa.two@example.com';secret,first=enroll(mfa,fresh(mfa),email)
+    new_user(mfa,'Mfa Two');email='mfa.two@bancapp.in';secret,first=enroll(mfa,fresh(mfa),email)
     client=fresh(mfa);ch=password_login(client,email).json();assert ch['mfa']=='verify'
     assert client.post('/api/auth/mfa/verify',json={'challenge':ch['challenge'],'code':A.totp(secret,int(time.time()//30))}).status_code==400   # same step as enrolment = replay
     with mfa['m'].db() as c:last=c.execute('SELECT mfa_last_step FROM users WHERE email=%s',(email,)).fetchone()['mfa_last_step']
@@ -476,7 +476,7 @@ def test_returning_login_needs_fresh_code_and_blocks_replay_and_recovery_reuse(m
     third=fresh(mfa);c3=password_login(third,email).json();assert third.post('/api/auth/mfa/verify',json={'challenge':c3['challenge'],'code':code}).status_code==400
 
 def test_wrong_authenticator_codes_burn_the_challenge_and_throttle(mfa):
-    new_user(mfa,'Mfa Three');email='mfa.three@example.com';secret,_=enroll(mfa,fresh(mfa),email)
+    new_user(mfa,'Mfa Three');email='mfa.three@bancapp.in';secret,_=enroll(mfa,fresh(mfa),email)
     client=fresh(mfa);ch=password_login(client,email).json()['challenge']
     for _ in range(4):assert client.post('/api/auth/mfa/verify',json={'challenge':ch,'code':'111111'}).status_code==400
     assert client.post('/api/auth/mfa/verify',json={'challenge':ch,'code':'111111'}).status_code==410
@@ -487,14 +487,14 @@ def test_wrong_authenticator_codes_burn_the_challenge_and_throttle(mfa):
     ch=password_login(client,email).json()['challenge'];assert client.post('/api/auth/mfa/verify',json={'challenge':ch,'code':'333333'}).status_code==429
 
 def test_email_code_sign_in_is_first_factor_only(mfa):
-    new_user(mfa,'Mail Code');email='mail.code@example.com';client=fresh(mfa)
+    new_user(mfa,'Mail Code');email='mail.code@bancapp.in';client=fresh(mfa)
     assert client.post('/api/auth/email-code/request',json={'email':email}).json()=={'ok':True}
     assert len(mfa['sent'])==1 and mfa['sent'][0]['to']==email and re.fullmatch(r'\d{6}',mfa['sent'][0]['code']) and mfa['sent'][0]['code'] in mfa['sent'][0]['body']
-    assert client.post('/api/auth/email-code/request',json={'email':'nobody@example.com'}).json()=={'ok':True} and len(mfa['sent'])==1   # identical answer, nothing sent
+    assert client.post('/api/auth/email-code/request',json={'email':'nobody@bancapp.in'}).json()=={'ok':True} and len(mfa['sent'])==1   # identical answer, nothing sent
     code=mfa['sent'][0]['code'];wrong='000000' if code!='000000' else '000001'
     assert client.post('/api/auth/email-code/verify',json={'email':email,'code':wrong}).status_code==400
-    assert client.post('/api/auth/email-code/verify',json={'email':'nobody@example.com','code':code}).status_code==400
-    assert client.post('/api/auth/email-code/verify',json={'email':'product.developer@example.com','code':code}).status_code==400    # a code is bound to its account
+    assert client.post('/api/auth/email-code/verify',json={'email':'nobody@bancapp.in','code':code}).status_code==400
+    assert client.post('/api/auth/email-code/verify',json={'email':'product.developer@bancapp.in','code':code}).status_code==400    # a code is bound to its account
     r=client.post('/api/auth/email-code/verify',json={'email':email,'code':code});assert r.status_code==200 and r.json()['mfa']=='enroll' and 'user' not in r.json()
     assert client.get('/api/me').status_code==401
     assert client.post('/api/auth/email-code/verify',json={'email':email,'code':code}).status_code==400                              # single use
@@ -503,7 +503,7 @@ def test_email_code_sign_in_is_first_factor_only(mfa):
     with mfa['m'].db() as c:assert c.execute("SELECT changes FROM audit WHERE actor=%s AND action='Signed in' ORDER BY id DESC LIMIT 1",(email,)).fetchone()['changes']['method']=='email code + authenticator'
 
 def test_email_code_guessing_burns_code_resend_cooldown_and_request_throttle(mfa):
-    new_user(mfa,'Mail Burn');email='mail.burn@example.com';client=fresh(mfa)
+    new_user(mfa,'Mail Burn');email='mail.burn@bancapp.in';client=fresh(mfa)
     client.post('/api/auth/email-code/request',json={'email':email});code=mfa['sent'][-1]['code'];wrong='000000' if code!='000000' else '000001'
     for _ in range(5):assert client.post('/api/auth/email-code/verify',json={'email':email,'code':wrong}).status_code==400
     assert client.post('/api/auth/email-code/verify',json={'email':email,'code':code}).status_code==400                              # burned by the 5th wrong guess
@@ -515,14 +515,14 @@ def test_email_code_guessing_burns_code_resend_cooldown_and_request_throttle(mfa
     assert client.post('/api/auth/email-code/verify',json={'email':email,'code':mfa['sent'][-1]['code']}).status_code==400          # expired
     for _ in range(3):client.post('/api/auth/email-code/request',json={'email':email})
     assert client.post('/api/auth/email-code/request',json={'email':email}).status_code==429
-    assert client.post('/api/auth/email-code/request',json={'email':'unknown.person@example.com'}).status_code==200               # per-address count, other addresses unaffected
+    assert client.post('/api/auth/email-code/request',json={'email':'unknown.person@bancapp.in'}).status_code==200               # per-address count, other addresses unaffected
 
 def test_forgot_password_reset_flow(mfa):
-    new_user(mfa,'Forgot Pw');email='forgot.pw@example.com';secret,_=enroll(mfa,fresh(mfa),email)
+    new_user(mfa,'Forgot Pw');email='forgot.pw@bancapp.in';secret,_=enroll(mfa,fresh(mfa),email)
     live=fresh(mfa)                                              # an already signed-in browser
     mfa['m'].MFA_REQUIRED=False;r=password_login(live,email);live.headers['X-CSRF-Token']=r.json()['csrf'];mfa['m'].MFA_REQUIRED=True;assert live.get('/api/me').status_code==200
     client=fresh(mfa);assert client.post('/api/auth/password/forgot',json={'email':email}).json()=={'ok':True}
-    assert client.post('/api/auth/password/forgot',json={'email':'ghost@example.com'}).json()=={'ok':True} and len(mfa['sent'])==1
+    assert client.post('/api/auth/password/forgot',json={'email':'ghost@bancapp.in'}).json()=={'ok':True} and len(mfa['sent'])==1
     mail=mfa['sent'][0];code=mail['code'];assert 'reset' in mail['subject'].lower() and code in mail['body']
     wrong='000000' if code!='000000' else '000001'
     assert client.post('/api/auth/password/reset',json={'email':email,'code':wrong,'new_password':NEW_PASSWORD}).status_code==400
@@ -536,15 +536,15 @@ def test_forgot_password_reset_flow(mfa):
     with mfa['m'].db() as c:assert c.execute("SELECT 1 FROM audit WHERE actor=%s AND action='Password reset'",(email,)).fetchone()
 
 def test_reset_for_unknown_or_inactive_account_reveals_nothing(mfa):
-    person=new_user(mfa,'Inactive Pw');email='inactive.pw@example.com';client=fresh(mfa)
+    person=new_user(mfa,'Inactive Pw');email='inactive.pw@bancapp.in';client=fresh(mfa)
     client.post('/api/auth/password/forgot',json={'email':email});code=mfa['sent'][-1]['code']
     r=mfa['admin'].put('/api/users/'+str(person['id']),json={'name':'Inactive Pw','email':email,'role':'product_developer','active':False});assert r.status_code==200,r.text
     assert client.post('/api/auth/password/reset',json={'email':email,'code':code,'new_password':NEW_PASSWORD}).status_code==400
     assert client.post('/api/auth/email-code/request',json={'email':email}).json()=={'ok':True} and len(mfa['sent'])==1
-    assert client.post('/api/auth/password/reset',json={'email':'ghost@example.com','code':'123456','new_password':NEW_PASSWORD}).status_code==400
+    assert client.post('/api/auth/password/reset',json={'email':'ghost@bancapp.in','code':'123456','new_password':NEW_PASSWORD}).status_code==400
 
 def test_admin_can_reset_lost_authenticator_with_role_protection(mfa):
-    person=new_user(mfa,'Lost Phone');email='lost.phone@example.com';secret,_=enroll(mfa,fresh(mfa),email)
+    person=new_user(mfa,'Lost Phone');email='lost.phone@bancapp.in';secret,_=enroll(mfa,fresh(mfa),email)
     live=fresh(mfa);mfa['m'].MFA_REQUIRED=False;live.headers['X-CSRF-Token']=password_login(live,email).json()['csrf'];mfa['m'].MFA_REQUIRED=True
     assert mfa['env']['clients']['client'].post('/api/users/'+str(person['id'])+'/mfa/reset').status_code==403
     r=mfa['admin'].post('/api/users/'+str(person['id'])+'/mfa/reset');assert r.status_code==200
@@ -557,7 +557,7 @@ def test_admin_can_reset_lost_authenticator_with_role_protection(mfa):
     with mfa['m'].db() as c:assert c.execute("SELECT 1 FROM audit WHERE action='MFA reset'").fetchone()
 
 def test_recovery_codes_can_be_regenerated_only_with_a_live_code(mfa):
-    new_user(mfa,'Regen Codes');email='regen.codes@example.com';client=fresh(mfa);secret,first=enroll(mfa,client,email)
+    new_user(mfa,'Regen Codes');email='regen.codes@bancapp.in';client=fresh(mfa);secret,first=enroll(mfa,client,email)
     client.headers['X-CSRF-Token']=first['csrf']
     assert client.post('/api/auth/recovery-codes',json={'code':'000000'}).status_code==400
     with mfa['m'].db() as c:last=c.execute('SELECT mfa_last_step FROM users WHERE email=%s',(email,)).fetchone()['mfa_last_step']
@@ -590,7 +590,7 @@ def test_real_delivery_uses_direct_send_without_manager_cc_and_dev_log_only_when
 
 def test_mfa_can_be_switched_off_for_legacy_deployments(mfa,monkeypatch):
     new_user(mfa,'No Mfa');monkeypatch.setattr(mfa['m'],'MFA_REQUIRED',False);client=fresh(mfa)
-    r=password_login(client,'no.mfa@example.com');assert r.status_code==200 and r.json()['user']['email']=='no.mfa@example.com' and 'mfa' not in r.json()
+    r=password_login(client,'no.mfa@bancapp.in');assert r.status_code==200 and r.json()['user']['email']=='no.mfa@bancapp.in' and 'mfa' not in r.json()
     assert client.get('/api/auth/options').json()['mfa_required'] is False
 
 def test_v7_migration_is_idempotent_and_registered(env):
@@ -601,7 +601,7 @@ def test_v7_migration_is_idempotent_and_registered(env):
 
 def test_operator_cli_recovers_a_locked_out_account(mfa,monkeypatch,capsys):
     from app import manage
-    new_user(mfa,'Cli Locked');email='cli.locked@example.com';secret,_=enroll(mfa,fresh(mfa),email)
+    new_user(mfa,'Cli Locked');email='cli.locked@bancapp.in';secret,_=enroll(mfa,fresh(mfa),email)
     for _ in range(3):assert password_login(fresh(mfa),email,'wrong-password-123').status_code==401
     answers=iter(['short']);monkeypatch.setattr(manage.getpass,'getpass',lambda prompt='':next(answers))
     with pytest.raises(SystemExit):manage.main(['reset-password',email])                                     # too short: nothing changes

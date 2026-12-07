@@ -5,6 +5,7 @@ import hmac
 import io
 import json
 import os
+import re
 import secrets
 import uuid
 from contextlib import asynccontextmanager
@@ -34,6 +35,13 @@ COOKIE_SECURE=os.environ.get('COOKIE_SECURE','true').lower()=='true'
 MAX_FILE=20*1024*1024
 MFA_REQUIRED=os.environ.get('MFA_REQUIRED','true').lower()!='false'
 EDITORS={'super_admin','admin','product_developer','process_developer','process_designer','quality_analyst'}
+WORK_EMAIL_ERROR='Please enter a valid BancApp work email address ending with @bancapp.in.'
+WORK_EMAIL_RE=re.compile(r"[A-Z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@bancapp\.in",re.IGNORECASE)
+
+def normalize_work_email(value):
+    email=value.strip()
+    if not WORK_EMAIL_RE.fullmatch(email):raise HTTPException(422,WORK_EMAIL_ERROR)
+    return email.lower()
 
 FIELDS.append({'key':'source_solution_recommendation','label':'Historical Source Product Solution Recommendation','type':'computed','options':None})
 
@@ -202,8 +210,9 @@ def open_session(c,user,response):
 
 @app.post('/api/login')
 def login(body:Login,request:Request,response:Response):
+    email=normalize_work_email(body.email)
     from .auth_flows import after_first_factor
-    email=body.email.strip().lower(); ip=request.client.host if request.client else 'unknown'
+    ip=request.client.host if request.client else 'unknown'
     with db() as c:
         c.execute("DELETE FROM login_attempts WHERE created_at<now()-interval '1 day'")
         n=c.execute("SELECT count(*) AS n FROM login_attempts WHERE kind='login' AND (email=%s OR ip=%s) AND created_at>now()-interval '15 minutes'",(email,ip)).fetchone()['n']

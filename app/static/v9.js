@@ -64,7 +64,8 @@ async function call(path,body){
   if(!r.ok){let m=data.detail;if(Array.isArray(m))m=m.map(x=>x.msg).join('; ');const e=new Error(typeof m==='string'&&m?m:'The server could not complete this request');e.status=r.status;throw e}
   return data;
 }
-const validEmail=v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+const EMAIL_ERROR='Please enter a valid BancApp work email address ending with @bancapp.in.';
+const validEmail=v=>/^[a-z0-9!#$%&'*+\/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+\/=?^_`{|}~-]+)*@bancapp\.in$/i.test(String(v||'').trim());
 const group4=s=>String(s||'').replace(/(.{4})/g,'$1 ').trim();
 
 /* ---------- layout ---------- */
@@ -154,7 +155,7 @@ function expired(e){
 }
 async function sendCode(purpose,button){
   const email=($('#a-email')?.value||auth.email).trim().toLowerCase();
-  if(!validEmail(email))return showError('Enter your work email');
+  if(!validEmail(email))return showError(EMAIL_ERROR);
   auth.email=email;
   if(purpose==='login'&&!auth.options.email_codes||purpose==='reset'&&!auth.options.password_reset)
     return showError('Email delivery is not set up yet. Ask your workspace administrator to enable it, or to reset your password.');
@@ -170,6 +171,21 @@ async function resend(){
 
 function wire(){
   const form=$('#a-form');
+  const emailInput=$('#a-email'),passwordInput=auth.view==='credentials'&&auth.mode==='password'?$('#a-pass'):null;
+  if(emailInput&&passwordInput){
+    passwordInput.addEventListener('focus',()=>{
+      if(validEmail(emailInput.value))return;
+      showError(EMAIL_ERROR);
+      emailInput.focus();
+    });
+    emailInput.addEventListener('keydown',event=>{
+      if(event.key==='Tab'&&!event.shiftKey&&!validEmail(emailInput.value)){
+        event.preventDefault();
+        showError(EMAIL_ERROR);
+      }
+    });
+    emailInput.addEventListener('input',()=>{if(validEmail(emailInput.value))showError('')});
+  }
   $$('[data-password-toggle]',$('#auth-box')).forEach(button=>{button.onclick=()=>{const input=$('#'+button.dataset.passwordToggle);if(!input)return;const visible=input.type==='text';input.type=visible?'password':'text';button.setAttribute('aria-pressed',String(!visible));button.setAttribute('aria-label',`${visible?'Show':'Hide'} ${button.dataset.passwordLabel}`);const icon=button.querySelector('i');if(icon){icon.classList.toggle('fa-eye',visible);icon.classList.toggle('fa-eye-slash',!visible)}}});
   $$('[data-go]',$('#auth-box')).forEach(b=>b.onclick=()=>action(b.dataset.go));
   const send=$('#a-send-code');if(send&&send.type==='button')send.onclick=()=>sendCode('login',send);
@@ -183,7 +199,7 @@ function wire(){
 async function submit(button){
   const v=auth.view,val=id=>($('#'+id)?.value||'').trim();
   if(v==='credentials'){
-    const email=val('a-email').toLowerCase();if(!validEmail(email)){busy(button,false);return showError('Enter your work email')}
+    const email=val('a-email').toLowerCase();if(!validEmail(email)){busy(button,false);return showError(EMAIL_ERROR)}
     auth.email=email;
     if(auth.mode==='code'){busy(button,false);return sendCode('login',$('#a-send-code'))}
     const password=$('#a-pass').value;if(!password){busy(button,false);return showError('Enter your password')}

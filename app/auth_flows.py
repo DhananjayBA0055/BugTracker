@@ -190,7 +190,7 @@ def consume_code(c, user_id, purpose, code):
 
 
 def request_code(purpose, email, request, tasks):
-    email = email.strip().lower()[:254]
+    email = m.normalize_work_email(email)
     ip = ip_of(request)
     with m.db() as c:
         # Counted by the address as typed, whether or not it exists, so the 429 never reveals an account.
@@ -276,7 +276,7 @@ def email_code_request(body: EmailOnly, request: Request, tasks: BackgroundTasks
 
 @router.post('/auth/email-code/verify')
 def email_code_verify(body: EmailCode, request: Request, response: Response):
-    email = body.email.strip().lower()[:254]
+    email = m.normalize_work_email(body.email)
     ip = ip_of(request)
     with m.db() as c:
         if blocked(c, 'code_verify', email, ip, 10, 40):
@@ -296,7 +296,7 @@ def password_forgot(body: EmailOnly, request: Request, tasks: BackgroundTasks):
 
 @router.post('/auth/password/reset')
 def password_reset(body: ResetBody, request: Request, tasks: BackgroundTasks):
-    email = body.email.strip().lower()[:254]
+    email = m.normalize_work_email(body.email)
     ip = ip_of(request)
     if len(body.new_password) < 12:
         raise HTTPException(422, 'Use at least 12 characters for the new password')
