@@ -71,6 +71,7 @@ def initialize():
         notification_upgrade=not c.execute('SELECT 1 FROM schema_versions WHERE version=6').fetchone()
         if notification_upgrade:c.execute((ROOT/'app/migration_v6.sql').read_text())
         if not c.execute('SELECT 1 FROM schema_versions WHERE version=7').fetchone():c.execute((ROOT/'app/migration_v7.sql').read_text())
+        if not c.execute('SELECT 1 FROM schema_versions WHERE version=8').fetchone():c.execute((ROOT/'app/migration_v8.sql').read_text())
         from .notification_policy import defaults as notification_defaults,PERMISSIONS as notification_permissions
         c.execute("INSERT INTO settings(key,data) VALUES('notification_policy',%s) ON CONFLICT DO NOTHING",(Jsonb(notification_defaults()),))
         lists=SEED['lists'].copy();lists['Team']=['Process Team','Product Team','QA Team']
@@ -142,7 +143,7 @@ async def headers(request,call_next):
 def auth(request: Request):
     token=request.cookies.get('tracker_session','')
     with db() as c:
-        row=c.execute('SELECT u.*,s.csrf FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=%s AND s.expires_at>now() AND u.active=true',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+        row=c.execute('SELECT u.*,s.csrf,s.created_at AS login_time FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=%s AND s.expires_at>now() AND u.active=true',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
     if not row: raise HTTPException(401,'Please sign in')
     with db() as c: row['_permissions']=effective(row,setting(c,'role_permissions'))
     if request.method not in {'GET','HEAD','OPTIONS'}:
@@ -194,10 +195,10 @@ def open_session(c,user,response):
     """Create the browser session. Called only after every required factor has succeeded."""
     token=secrets.token_urlsafe(40); csrf=secrets.token_urlsafe(32)
     c.execute('DELETE FROM sessions WHERE expires_at<now()')
-    c.execute('INSERT INTO sessions(token_hash,user_id,csrf,expires_at) VALUES(%s,%s,%s,%s)',(hashlib.sha256(token.encode()).hexdigest(),user['id'],csrf,datetime.now(timezone.utc)+timedelta(hours=12)))
+    session=c.execute('INSERT INTO sessions(token_hash,user_id,csrf,expires_at) VALUES(%s,%s,%s,%s) RETURNING created_at',(hashlib.sha256(token.encode()).hexdigest(),user['id'],csrf,datetime.now(timezone.utc)+timedelta(hours=12))).fetchone()
     user['_permissions']=effective(user,setting(c,'role_permissions'))
     response.set_cookie('tracker_session',token,httponly=True,secure=COOKIE_SECURE,samesite='strict',max_age=43200,path='/')
-    return {'user':public_user(user),'csrf':csrf}
+    return {'user':public_user(user),'csrf':csrf,'login_time':session['created_at'].isoformat()}
 
 @app.post('/api/login')
 def login(body:Login,request:Request,response:Response):
@@ -216,7 +217,7 @@ def login(body:Login,request:Request,response:Response):
         return after_first_factor(c,user,response,'password')
 
 @app.get('/api/me')
-def me(u=Depends(auth)): return {'user':public_user(u),'csrf':u['csrf']}
+def me(u=Depends(auth)): return {'user':public_user(u),'csrf':u['csrf'],'login_time':u['login_time'].isoformat()}
 
 @app.post('/api/logout')
 def logout(request:Request,response:Response,u=Depends(auth)):

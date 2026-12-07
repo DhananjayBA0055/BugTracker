@@ -3,7 +3,7 @@ const $=(q,root=document)=>root.querySelector(q);
 const $$=(q,root=document)=>[...root.querySelectorAll(q)];
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const attr=esc;
-let state={user:null,csrf:'',meta:null,issues:[],releases:[],page:'dashboard',view:'table',filter:{},drawer:null,tab:'Details',users:[]};
+let state={user:null,csrf:'',loginTime:null,meta:null,issues:[],releases:[],page:'dashboard',view:'table',filter:{},drawer:null,tab:'Details',users:[]};
 const icons={dashboard:'▦',issues:'☷',board:'▥',releases:'◈',clients:'▧',team:'♙',reports:'◷',comparison:'⇄',archive:'▤',settings:'⚙',audit:'↺'};
 const labels={dashboard:'Overview',issues:'Issue register',board:'Workflow board',releases:'Release planning',clients:'Clients',team:'Team & access',reports:'Reports',comparison:'Requirement coverage',archive:'Source archive',settings:'Settings',audit:'Audit trail'};
 const initials=s=>String(s||'?').split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();
@@ -19,7 +19,7 @@ async function api(path,options={}){
  const headers={...(options.body instanceof FormData?{}:{'Content-Type':'application/json'}),'X-CSRF-Token':state.csrf,...options.headers};
  const response=await fetch('/api'+path,{...options,headers,credentials:'same-origin'});
  const data=await response.json().catch(()=>({detail:'The server could not complete this request'}));
- if(!response.ok){if(response.status===401&&path!='/login'){state.user=null;loginPage()}throw Error(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail))}
+ if(!response.ok){if(response.status===401&&path!='/login'){state.user=null;state.loginTime=null;loginPage()}throw Error(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail))}
  return data;
 }
 function pill(v){let c='';if(['Closed','Resolved','Met','On Track','Released','On Plan','Confirmed'].includes(v))c='green';else if(['In Progress','In QA','Development','Triaged','Planned'].includes(v))c='blue';else if(['Breached','S1 - Critical','P1 - Immediate','Overdue','Slipped','Reopened'].includes(v))c='red';else if(['At Risk','S2 - High','P2 - High','On Hold / Need Info','Needs resolution date'].includes(v))c='amber';else if(v==='Fixed - Awaiting QA')c='purple';return `<span class="pill ${c}">${esc(v||'Unclassified')}</span>`}
@@ -129,7 +129,7 @@ document.addEventListener('click',async e=>{
  if(t.dataset.archive){$$('[data-archive]').forEach(x=>x.classList.toggle('selected',x===t));$('#archive-sheet').innerHTML=archiveTable(t.dataset.archive);return}
  if(t.dataset.metric){state.filter={};if(t.dataset.metric!=='all')state.filter[t.dataset.metric]=true;state.page='issues';return renderPage()}
  const a=t.dataset.action;
- if(a==='logout'){await api('/logout',{method:'POST'});state.user=null;return loginPage()}
+ if(a==='logout'){await api('/logout',{method:'POST'});state.user=null;state.loginTime=null;state.csrf='';return loginPage()}
  if(a==='new-issue')return newIssue();if(a==='close-modal')return closeModal();if(a==='export')return exportData();if(a==='print')return window.print();
  if(a==='review'){state.page='issues';state.filter={review:true};return renderPage()}
  if(a==='clear-filters'){state.filter={};return renderPage()}
@@ -145,4 +145,4 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();if(e.ke
 document.addEventListener('input',e=>{if(e.target.id==='filter-search'){state.filter.q=e.target.value;updateResults()}});
 document.addEventListener('change',e=>{if(e.target.dataset.filter){state.filter[e.target.dataset.filter]=e.target.value;updateResults()}if(e.target.id==='mobile-nav')navigate(e.target.value);if(e.target.id==='master-kind')$('#master-values').innerHTML=state.settings.lists[e.target.value].map(pill).join('')});
 document.addEventListener('submit',async e=>{if(e.target.id!=='sla-form')return;e.preventDefault();let data=structuredClone(state.settings.sla);$$('[data-sla]',e.target).forEach(el=>data[Number(el.dataset.sla)][el.dataset.key]=el.type==='number'?Number(el.value):el.value);try{await api('/settings/sla',{method:'PUT',body:JSON.stringify({data})});state.meta=await api('/meta');await loadData();toast('SLA policy saved');await renderPage()}catch(err){$('#sla-error').textContent=err.message}});
-(async()=>{try{const r=await api('/me');state.user=r.user;state.csrf=r.csrf;state.meta=await api('/meta');await loadData();await renderPage()}catch(e){loginPage()}})();
+(async()=>{try{const r=await api('/me');state.user=r.user;state.csrf=r.csrf;state.loginTime=r.login_time;state.meta=await api('/meta');await loadData();await renderPage()}catch(e){loginPage()}})();

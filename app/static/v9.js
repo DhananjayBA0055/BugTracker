@@ -5,6 +5,59 @@ const COOLDOWN=30;
 const auth={view:'credentials',mode:'password',email:'',challenge:'',method:'',recovery:false,enroll:null,codes:[],session:null,notice:'',noticeKind:'ok',resendAt:0,ticker:null,
   options:{email_codes:true,password_reset:true,mfa_required:true}};
 
+const existingShell=shell;
+shell=function(){
+  existingShell();
+  const user=state.user,time=state.loginTime?new Date(state.loginTime).toLocaleString():'';
+  const actions=$('.top-actions'),avatar=$('.top-actions > .avatar');
+  if(!actions||!avatar)return;
+  actions.insertAdjacentHTML('beforeend',`<div class="login-time-pill" ${time?'':'hidden'}><i class="fa-solid fa-calendar-days" aria-hidden="true"></i><strong class="login-time-label">Login Time</strong><time datetime="${attr(state.loginTime||'')}">${esc(time)}</time></div><div class="account-menu-wrap"><button type="button" class="account-menu-trigger" data-account-toggle aria-controls="account-menu" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu for ${attr(user.name)}">${userAvatar(user.name)}<i class="fa-solid fa-chevron-down account-chevron" aria-hidden="true"></i></button><div class="account-menu" id="account-menu" role="menu" aria-label="Account menu" hidden><div class="account-menu-profile" role="none"><strong>${esc(user.name)}</strong><span>${esc(user.email||'')}</span><small>${esc(String(user.role||'').replaceAll('_',' '))}</small></div><button type="button" class="account-menu-item" role="menuitem" data-page="settings"><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Settings</span></button><button type="button" class="account-menu-item account-menu-logout" role="menuitem" data-action="logout"><i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i><span>Logout</span></button></div></div>`);
+  avatar.remove();
+};
+
+let accountMenuCloseTimer,ignoreAccountFocus=false;
+function openAccountMenu(){
+  clearTimeout(accountMenuCloseTimer);
+  const wrap=$('.account-menu-wrap'),button=$('[data-account-toggle]'),menu=$('#account-menu');
+  if(!wrap||!button||!menu)return;
+  if(wrap.classList.contains('is-open'))return;
+  menu.hidden=false;
+  menu.getBoundingClientRect();
+  wrap.classList.add('is-open');
+  button.setAttribute('aria-expanded','true');
+}
+function closeAccountMenu(restoreFocus=false){
+  clearTimeout(accountMenuCloseTimer);
+  const wrap=$('.account-menu-wrap'),button=$('[data-account-toggle]'),menu=$('#account-menu');
+  if(!wrap||!button||!menu)return;
+  wrap.classList.remove('is-open');
+  button.setAttribute('aria-expanded','false');
+  accountMenuCloseTimer=setTimeout(()=>{if(!wrap.classList.contains('is-open'))menu.hidden=true},150);
+  if(restoreFocus){
+    ignoreAccountFocus=true;
+    button.focus();
+    setTimeout(()=>{ignoreAccountFocus=false},0);
+  }
+}
+document.addEventListener('pointerover',e=>{
+  if(e.pointerType==='mouse'&&e.target.closest('.account-menu-wrap'))openAccountMenu();
+});
+document.addEventListener('pointerout',e=>{
+  const wrap=e.target.closest('.account-menu-wrap');
+  if(e.pointerType==='mouse'&&wrap&&!wrap.contains(e.relatedTarget))
+    accountMenuCloseTimer=setTimeout(()=>closeAccountMenu(),150);
+});
+document.addEventListener('focusin',e=>{
+  if(!ignoreAccountFocus&&e.target.closest('[data-account-toggle]'))openAccountMenu();
+});
+document.addEventListener('click',e=>{
+  if(e.target.closest('[data-account-toggle]'))openAccountMenu();
+  else if(!e.target.closest('.account-menu-wrap'))closeAccountMenu();
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&$('.account-menu-wrap.is-open'))closeAccountMenu(true);
+});
+
 async function call(path,body){
   const r=await fetch(path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin'});
   const data=await r.json().catch(()=>({}));
@@ -86,7 +139,7 @@ function startCooldown(fresh=true){
 }
 
 /* ---------- flow ---------- */
-async function finish(r){state.user=r.user;state.csrf=r.csrf;state.meta=await api('/meta');await loadData();await renderPage()}
+async function finish(r){state.user=r.user;state.csrf=r.csrf;state.loginTime=r.login_time;state.meta=await api('/meta');await loadData();await renderPage()}
 async function afterFirstFactor(r){
   if(r.user)return finish(r);                                     // MFA switched off by the administrator
   auth.challenge=r.challenge;auth.method=r.method;auth.recovery=false;auth.enroll=null;

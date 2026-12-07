@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 CREATE TABLE IF NOT EXISTS sessions (
  token_hash text PRIMARY KEY, user_id bigint NOT NULL REFERENCES users(id), csrf text NOT NULL,
- expires_at timestamptz NOT NULL
+ expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS login_attempts (id bigserial PRIMARY KEY, email text NOT NULL, ip text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS login_attempts_window ON login_attempts(created_at);

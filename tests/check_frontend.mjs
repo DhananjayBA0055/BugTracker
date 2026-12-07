@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 const nodes=new Map();
 let passwordToggleNodes=[];
-function node(){return {innerHTML:'',textContent:'',value:'',type:'password',style:{},attributes:{},focus(){},setAttribute(name,value){this.attributes[name]=value},insertAdjacentHTML(where,html){this.innerHTML+=html},addEventListener(){},querySelector(){return node()},querySelectorAll(selector){return selector==='[data-password-toggle]'?passwordToggleNodes:[]}}}
+function node(){return {innerHTML:'',textContent:'',value:'',type:'password',style:{},attributes:{},focus(){},remove(){},setAttribute(name,value){this.attributes[name]=value},insertAdjacentHTML(where,html){this.innerHTML+=html},addEventListener(){},querySelector(){return node()},querySelectorAll(selector){return selector==='[data-password-toggle]'?passwordToggleNodes:[]}}}
 const context=vm.createContext({console,setTimeout,clearTimeout,setInterval,clearInterval,URLSearchParams,FormData,Blob,URL,structuredClone,document:{querySelector:q=>{if(!nodes.has(q))nodes.set(q,node());return nodes.get(q)},querySelectorAll:()=>[],addEventListener(){}},window:{location:{}},fetch:()=>new Promise(()=>{})});
 vm.runInContext(fs.readFileSync('app/static/app.js','utf8'),context);
 vm.runInContext(fs.readFileSync('app/static/v2.js','utf8'),context);
@@ -69,6 +69,12 @@ vm.runInContext('state.user={role:"product_developer",effective_permissions:["ed
 console.log('Notification schedules, mandatory group inheritance, template editor and delegated page visibility passed.');
 
 vm.runInContext(fs.readFileSync('app/static/v9.js','utf8'),context);
+vm.runInContext(`state.user={id:1,name:'Jamie Doe',email:'jamie@example.com',role:'manager'};state.loginTime='2026-12-07T16:35:00+05:30';shell()`,context);
+const topActions=nodes.get('.top-actions').innerHTML;
+assert.match(topActions,/Login Time/);assert.match(topActions,/datetime="2026-12-07T16:35:00\+05:30"/);
+assert.match(topActions,/Jamie Doe/);assert.match(topActions,/aria-haspopup="menu"/);assert.match(topActions,/role="menu"/);
+assert.match(topActions,/role="menuitem" data-page="settings"/);assert.match(topActions,/fa-gear/);
+assert.match(topActions,/role="menuitem" data-action="logout"/);assert.match(topActions,/fa-right-from-bracket/);
 const iconClasses=new Set(['fa-eye']),toggleAttributes={};
 const passwordIcon={classList:{toggle(name,enabled){if(enabled)iconClasses.add(name);else iconClasses.delete(name)}}};
 passwordToggleNodes=[{dataset:{passwordToggle:'a-pass',passwordLabel:'password'},setAttribute(name,value){toggleAttributes[name]=value},querySelector(){return passwordIcon}}];
