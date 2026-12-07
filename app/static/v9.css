@@ -26,3 +26,8 @@
 .recovery-grid li{font:600 13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#f3eefb;border-radius:8px;padding:9px 8px;text-align:center;letter-spacing:1px;user-select:all}
 .auth-actions{display:flex;gap:10px}
 .auth-actions .btn{flex:1;margin-top:0!important}
+.auth-password{position:relative;width:100%}
+.auth-password input{width:100%;padding-right:44px}
+.auth-password-toggle{position:absolute;top:50%;right:9px;transform:translateY(-50%);display:grid;place-items:center;width:30px;height:30px;border:0;border-radius:6px;background:transparent;color:#756b88;cursor:pointer}
+.auth-password-toggle:hover{background:#f3eefb;color:#583b91}
+.auth-password-toggle:focus-visible{outline:2px solid #8260bd;outline-offset:1px}

@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 const nodes=new Map();
-function node(){return {innerHTML:'',textContent:'',value:'',style:{},insertAdjacentHTML(where,html){this.innerHTML+=html},addEventListener(){},querySelector(){return node()},querySelectorAll(){return []}}}
-const context=vm.createContext({console,setTimeout,clearTimeout,URLSearchParams,FormData,Blob,URL,structuredClone,document:{querySelector:q=>{if(!nodes.has(q))nodes.set(q,node());return nodes.get(q)},querySelectorAll:()=>[],addEventListener(){}},window:{location:{}},fetch:()=>new Promise(()=>{})});
+let passwordToggleNodes=[];
+function node(){return {innerHTML:'',textContent:'',value:'',type:'password',style:{},attributes:{},focus(){},setAttribute(name,value){this.attributes[name]=value},insertAdjacentHTML(where,html){this.innerHTML+=html},addEventListener(){},querySelector(){return node()},querySelectorAll(selector){return selector==='[data-password-toggle]'?passwordToggleNodes:[]}}}
+const context=vm.createContext({console,setTimeout,clearTimeout,setInterval,clearInterval,URLSearchParams,FormData,Blob,URL,structuredClone,document:{querySelector:q=>{if(!nodes.has(q))nodes.set(q,node());return nodes.get(q)},querySelectorAll:()=>[],addEventListener(){}},window:{location:{}},fetch:()=>new Promise(()=>{})});
 vm.runInContext(fs.readFileSync('app/static/app.js','utf8'),context);
 vm.runInContext(fs.readFileSync('app/static/v2.js','utf8'),context);
 vm.runInContext(fs.readFileSync('app/static/v3.js','utf8'),context);
@@ -66,3 +67,18 @@ assert.match(vm.runInContext(`notificationCentreHTML(notificationFixture,notific
 vm.runInContext('state.user={role:"manager",effective_permissions:["reports","performance"]}',context);assert.equal(vm.runInContext('availablePages().includes("notification_centre")',context),false);
 vm.runInContext('state.user={role:"product_developer",effective_permissions:["edit_notification_templates"]}',context);assert.equal(vm.runInContext('availablePages().includes("notification_centre")',context),true);
 console.log('Notification schedules, mandatory group inheritance, template editor and delegated page visibility passed.');
+
+vm.runInContext(fs.readFileSync('app/static/v9.js','utf8'),context);
+const iconClasses=new Set(['fa-eye']),toggleAttributes={};
+const passwordIcon={classList:{toggle(name,enabled){if(enabled)iconClasses.add(name);else iconClasses.delete(name)}}};
+passwordToggleNodes=[{dataset:{passwordToggle:'a-pass',passwordLabel:'password'},setAttribute(name,value){toggleAttributes[name]=value},querySelector(){return passwordIcon}}];
+vm.runInContext('loginPage()',context);
+assert.match(nodes.get('#app').innerHTML,/data-password-toggle="a-pass"/);
+passwordToggleNodes[0].onclick();
+assert.equal(nodes.get('#a-pass').type,'text');
+assert.equal(toggleAttributes['aria-pressed'],'true');
+assert.ok(iconClasses.has('fa-eye-slash'));
+passwordToggleNodes[0].onclick();
+assert.equal(nodes.get('#a-pass').type,'password');
+assert.equal(toggleAttributes['aria-pressed'],'false');
+console.log('Sign-in password visibility toggle passed.');

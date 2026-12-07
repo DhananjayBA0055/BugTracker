@@ -21,6 +21,7 @@ const link=(go,label)=>`<button type="button" class="link-btn" data-go="${go}">$
 const noticeHtml=()=>auth.notice?`<div class="auth-notice ${auth.noticeKind}" role="status">${esc(auth.notice)}</div>`:'';
 const errBox='<div class="error" id="a-err" role="alert"></div>';
 const emailField=(v,extra='')=>`<div class="field"><label for="a-email">Work email</label><input type="email" id="a-email" name="email" autocomplete="username" value="${attr(v)}" placeholder="you@bancapp.in" ${extra}></div>`;
+const passwordField=(id,label,autocomplete,options='')=>`<div class="field"><label for="${id}">${label}</label><div class="auth-password"><input type="password" id="${id}" autocomplete="${autocomplete}" ${options}><button type="button" class="auth-password-toggle" data-password-toggle="${id}" data-password-label="${id==='a-new2'?'confirmation password':'password'}" aria-label="Show ${id==='a-new2'?'confirmation password':'password'}" aria-pressed="false"><i class="fa-solid fa-eye" aria-hidden="true"></i></button></div></div>`;
 const codeField=(label,id='a-code',opts='inputmode="numeric" maxlength="8" placeholder="123456"')=>`<div class="field"><label for="${id}">${label}</label><input id="${id}" class="code-input" autocomplete="one-time-code" ${opts} required></div>`;
 
 const views={
@@ -28,7 +29,7 @@ credentials(){
   const pw=auth.mode==='password';
   return {eyebrow:'WELCOME TO YOUR WORKSPACE',title:'Sign in to Delivery Desk',
     intro:auth.options.mfa_required?'Use your work account. Authenticator verification is required after sign-in.':'Keep your team, clients and release commitments connected.',
-    html:`${noticeHtml()}<form id="a-form" novalidate>${emailField(auth.email,'data-autofocus')}${pw?`<div class="field"><label for="a-pass">Password</label><input type="password" id="a-pass" autocomplete="current-password" placeholder="Enter your password"></div>`:''}${errBox}
+    html:`${noticeHtml()}<form id="a-form" novalidate>${emailField(auth.email,'data-autofocus')}${pw?passwordField('a-pass','Password','current-password','placeholder="Enter your password"'):''}${errBox}
       ${pw?'<button class="btn primary" type="submit">Sign in with password</button>':''}
       <button class="btn ${pw?'alt':'primary'}" type="${pw?'button':'submit'}" id="a-send-code">Send me an email sign-in code</button>
       <div class="auth-links">${link('forgot','Forgot password?')}<span aria-hidden="true">·</span>${pw?link('mode-code','Use an email code'):link('mode-password','Use a password')}</div></form>`};
@@ -63,7 +64,7 @@ forgot(){
 },
 reset(){
   return {eyebrow:'ACCOUNT RECOVERY',title:'Choose a new password',intro:`If an account exists for ${esc(auth.email)}, we have emailed a 6-digit code. It expires in 10 minutes.`,
-    html:`<form id="a-form" novalidate>${codeField('Reset code')}<div class="field"><label for="a-new">New password (12+ characters)</label><input type="password" id="a-new" autocomplete="new-password" minlength="12" required></div><div class="field"><label for="a-new2">Confirm new password</label><input type="password" id="a-new2" autocomplete="new-password" required></div>${errBox}<button class="btn primary" type="submit">Reset password</button><button class="btn alt" type="button" id="a-resend" disabled>Resend code</button><div class="auth-links">${link('credentials','Back to sign in')}</div></form>`};
+    html:`<form id="a-form" novalidate>${codeField('Reset code')}${passwordField('a-new','New password (12+ characters)','new-password','minlength="12" required')}${passwordField('a-new2','Confirm new password','new-password','required')}${errBox}<button class="btn primary" type="submit">Reset password</button><button class="btn alt" type="button" id="a-resend" disabled>Resend code</button><div class="auth-links">${link('credentials','Back to sign in')}</div></form>`};
 }};
 
 /* ---------- rendering ---------- */
@@ -116,6 +117,7 @@ async function resend(){
 
 function wire(){
   const form=$('#a-form');
+  $$('[data-password-toggle]',$('#auth-box')).forEach(button=>{button.onclick=()=>{const input=$('#'+button.dataset.passwordToggle);if(!input)return;const visible=input.type==='text';input.type=visible?'password':'text';button.setAttribute('aria-pressed',String(!visible));button.setAttribute('aria-label',`${visible?'Show':'Hide'} ${button.dataset.passwordLabel}`);const icon=button.querySelector('i');if(icon){icon.classList.toggle('fa-eye',visible);icon.classList.toggle('fa-eye-slash',!visible)}}});
   $$('[data-go]',$('#auth-box')).forEach(b=>b.onclick=()=>action(b.dataset.go));
   const send=$('#a-send-code');if(send&&send.type==='button')send.onclick=()=>sendCode('login',send);
   const resendButton=$('#a-resend');if(resendButton){resendButton.onclick=resend;if(auth.resendAt>Date.now())startCooldown(false)}
