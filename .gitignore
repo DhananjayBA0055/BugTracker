@@ -5,3 +5,9 @@ __pycache__/
 *.dump
 node_modules/
 qa-runtime/
+
+Dockerfile
+docker-compose.yaml
+compose.yaml
+.dockerignore
+compose.https.yaml
