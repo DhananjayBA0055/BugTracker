@@ -57,7 +57,7 @@ def preview(body:Preview,u=Depends(m.auth)):
     can_view(u)
     with m.db() as c:
         users=people(c);person=next((p for p in users if p['id']==body.user_id),None)
-        if not person:raise HTTPException(422,'Select a user')
+        if not person:raise HTTPException(422,'Select a User')
         data=body.policy or policy.get_policy(c)
         try:policy.validate(data,users)
         except HTTPException:raise

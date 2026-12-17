@@ -1,0 +1,21 @@
+.follower-field{min-width:0}
+.follower-field>span:first-child{display:block;margin-bottom:7px}
+.follower-multiselect{position:relative;width:100%;min-width:0;font:inherit;color:inherit}
+.follower-multiselect-trigger{display:flex;align-items:center;gap:12px;width:100%;max-width:100%;min-width:0;min-height:41px;box-sizing:border-box;padding:7px 11px;border:1px solid #d7d3e5;border-radius:8px;background:#fff;color:inherit;text-align:left;cursor:pointer;font:inherit}
+.follower-multiselect-trigger:focus-visible,.follower-multiselect-search:focus{outline:2px solid #43866d;outline-offset:1px}
+.follower-multiselect-chips{display:flex;align-items:center;gap:6px;flex:1;min-width:0;overflow:hidden}
+.follower-multiselect-placeholder{color:#8f829e}
+.follower-multiselect-chip,.follower-multiselect-more{display:block;flex:0 1 auto;min-width:0;max-width:48%;overflow:hidden;padding:4px 8px;border-radius:5px;background:#efedf2;color:#514b58;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.follower-multiselect-more{flex:none;max-width:none;white-space:nowrap}
+.follower-multiselect-chevron{flex:none;width:8px;height:8px;margin:0 3px 4px 0;border-right:1.5px solid #756d7c;border-bottom:1.5px solid #756d7c;transform:rotate(45deg)}
+.follower-multiselect-panel{position:static;width:100%;max-width:100%;min-width:0;box-sizing:border-box;margin-top:6px;padding:8px;border:1px solid #d7d3e5;border-radius:8px;background:#fff;box-shadow:0 7px 18px rgba(45,37,59,.16)}
+.follower-multiselect-panel[hidden]{display:none}
+.follower-multiselect-search{display:block;width:100%;min-width:0;box-sizing:border-box;margin:0 0 7px;padding:9px 10px;border:1px solid #d7d3e5;border-radius:6px;background:#fff;color:inherit;font:inherit}
+.follower-multiselect-all,.follower-multiselect-option{display:flex;align-items:center;gap:9px;width:100%;min-width:0;box-sizing:border-box;padding:8px 7px;border-radius:4px;cursor:pointer}
+.follower-multiselect-all{border-bottom:1px solid #eeeaf2;font-weight:600}
+.follower-multiselect-options{width:100%;max-width:100%;min-width:0;max-height:200px;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}
+.follower-multiselect-option:hover,.follower-multiselect-all:hover{background:#f1f0f3}
+.follower-multiselect-option[hidden]{display:none}
+.follower-multiselect-checkbox{flex:none;width:16px;height:16px;margin:0;accent-color:#8b5cf6}
+.follower-multiselect-option-text{display:block;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:600px){.follower-multiselect-trigger{min-height:44px}.follower-multiselect-panel{padding:7px}}

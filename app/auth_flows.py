@@ -207,7 +207,7 @@ def request_code(purpose, email, request, tasks):
                           (user['id'], purpose, digest(purpose, user['id'], code), CODE_MINUTES))
                 subject, body = (signin_mail if purpose == 'login' else reset_mail)(user['name'], code)
                 tasks.add_task(deliver, user['email'], subject, body, 'sign-in code' if purpose == 'login' else 'reset code', code)
-    return {'ok': True}
+    return {'ok': True, 'message': 'Verification code sent to your email' if purpose == 'login' else 'Password reset link sent to your email'}
 
 
 # ---------------------------------------------------------------- shared flow
@@ -318,7 +318,7 @@ def password_reset(body: ResetBody, request: Request, tasks: BackgroundTasks):
         subject, text = changed_mail(user['name'])
         tasks.add_task(deliver, user['email'], subject, text, 'password changed notice')
     # Deliberately no session: signing in still needs the password and the Authenticator code.
-    return {'ok': True}
+    return {'ok': True, 'message': 'Password updated successfully'}
 
 
 @router.post('/auth/mfa/enroll')

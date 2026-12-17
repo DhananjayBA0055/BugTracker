@@ -1,0 +1,19 @@
+.toast-container{position:fixed;z-index:1000;top:18px;right:18px;display:flex;flex-direction:column;gap:10px;width:min(390px,calc(100vw - 28px));pointer-events:none}
+.toast-item{--toast-accent:#88E788;--toast-progress-track:rgba(40,122,73,.2);position:relative;overflow:hidden;display:flex;align-items:center;gap:12px;padding:13px 14px;background:#fff;color:#25332c;border:1px solid #dfe8df;border-left:4px solid var(--toast-accent);border-radius:10px;box-shadow:0 12px 32px #14271a24;font-size:13px;line-height:1.45;pointer-events:auto;animation:toast-enter .2s ease-out both}
+.toast-success{--toast-accent:#21864a;--toast-progress-track:rgba(33,134,74,.2)}.toast-error{--toast-accent:#c43c43;--toast-progress-track:rgba(196,60,67,.2)}.toast-warning{--toast-accent:#b87b16;--toast-progress-track:rgba(184,123,22,.2)}.toast-info{--toast-accent:#3373b8;--toast-progress-track:rgba(51,115,184,.2)}
+.toast-message{flex:1;min-width:0;overflow-wrap:anywhere}
+.toast-close,.toast-action{flex:none;padding:5px 8px;border-radius:6px;color:inherit}
+.toast-close{font-size:20px;line-height:1}.toast-action{font-size:12px;font-weight:700;color:var(--toast-accent)}
+.toast-close:hover,.toast-action:hover{background:#eef2ed}.toast-close:focus-visible,.toast-action:focus-visible{outline:2px solid var(--toast-accent);outline-offset:2px}
+.toast-progress{position:absolute;right:0;bottom:0;left:0;height:4px;overflow:hidden;border-radius:0 0 10px 10px;background:var(--toast-progress-track);pointer-events:none}
+.toast-progress-fill{position:absolute;inset:0;background:var(--toast-accent);transform:scaleX(1);transform-origin:left center;animation-name:toast-progress-shrink;animation-timing-function:linear;animation-fill-mode:forwards}
+.toast-paused .toast-progress-fill,.toast-item:hover .toast-progress-fill{animation-play-state:paused}
+.toast-leaving{animation:toast-exit .18s ease-in both}
+.assignment-link{position:relative;font-size:11px;color:var(--green);font-weight:600;white-space:nowrap}.assignment-badge{display:inline-grid;place-items:center;min-width:17px;height:17px;margin-left:4px;padding:0 4px;border-radius:9px;background:#c43c43;color:white;font-size:10px}.assignment-badge[hidden]{display:none}
+.assignment-mute{font-size:10px;color:var(--muted);white-space:nowrap}
+@keyframes toast-enter{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:translateX(0)}}
+@keyframes toast-exit{to{opacity:0;transform:translateX(12px)}}
+@keyframes toast-progress-shrink{to{transform:scaleX(0)}}
+@media(max-width:600px){.toast-container{top:10px;right:10px;left:10px;width:auto}.toast-item{padding:12px;font-size:12px}.assignment-mute{display:none}}
+@media(prefers-color-scheme:dark){.toast-item{background:#202a25;color:#eff4ef;border-color:#46534a;box-shadow:0 12px 32px #0008}.toast-close:hover,.toast-action:hover{background:#354139}}
+@media(prefers-reduced-motion:reduce){.toast-progress-fill{animation:none;transform:scaleX(1)}}

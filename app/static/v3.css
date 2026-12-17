@@ -5,4 +5,7 @@ body{background:var(--bg)}button,input,select,textarea{font:inherit}button{trans
 /* Quiet borders keep pastel accents crisp without dark outlines. */
 .workspace,.metric{border-color:#e8e3f0}.metric-violet{border-top-color:#b197ed}.metric-azure{border-top-color:#8ab8ee}.metric-mint{border-top-color:#8bd0bc}.metric-rose{border-top-color:#e9a0b3}.field input,.field select,.field textarea,.filters input,.filters select,.btn,.view-toggle,.mobile-nav{border-color:#e7e1ef}.btn.primary{border-color:#8967d6}
 @media(min-width:701px) and (max-width:900px){.shell{display:grid}.sidebar{display:flex}.mobile-nav{display:none}}
+.studio-shell>.sidebar>.sidebar-menu{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.studio-shell .sidebar-menu .sidebar-bottom{padding-top:24px;padding-bottom:16px}
+.studio-shell .assistant-invite{margin-bottom:0}
 .board-azure{background:#f0f5fd}.board-violet{background:#f5f0fc}.board-mint{background:#edf7f2}.board-rose{background:#fcf0f4}.board-slate{background:#f5f4f8}

@@ -13,14 +13,158 @@ const manager=()=>['super_admin','admin','manager'].includes(state.user?.role);
 const admin=()=>state.user?.effective_permissions?.includes('manage_users');
 const clientRole=()=>state.user?.role==='client';
 const canCreate=()=>state.user?.effective_permissions?.includes('raise');
-let timer;
-function toast(message){$('#toast').textContent=message;$('#toast').style.display='block';clearTimeout(timer);timer=setTimeout(()=>$('#toast').style.display='none',4500)}
+let toastSequence=0;
+const visibleToasts=[];
+let recentApiErrorToast=null;
+const UNDO_WINDOW_MS=5000;
+function showToast(type,message,options={}){
+ const container=$('#toast-container');
+ if(!container)return;
+ const allowed=['success','error','warning','info'];
+ type=allowed.includes(type)?type:'info';
+ while(visibleToasts.length>=4){const oldest=visibleToasts.shift();clearTimeout(oldest.timer);oldest.element.remove()}
+ const item=document.createElement('section');
+ item.className=`toast-item toast-${type}`;
+ item.setAttribute('role',type==='error'?'alert':'status');
+ item.setAttribute('aria-live','polite');
+ const text=document.createElement('span');
+ text.className='toast-message';
+ text.textContent=String(message??'');
+ const dismiss=document.createElement('button');
+ dismiss.type='button';dismiss.className='toast-close';dismiss.setAttribute('aria-label','Dismiss notification');dismiss.textContent='×';
+ const duration=options.duration??(type==='error'?6000:4000);
+ const progress=options.showProgress&&!options.sticky?document.createElement('span'):null;
+ if(progress){
+  progress.className='toast-progress';progress.setAttribute('aria-hidden','true');
+  const fill=document.createElement('span');fill.className='toast-progress-fill';fill.style.animationDuration=`${duration}ms`;
+  progress.append(fill);
+ }
+ const record={id:++toastSequence,element:item,timer:0,remaining:duration,started:0,progress};
+ const stopProgress=entry=>{if(entry.progress){entry.progress.remove();entry.progress=null}};
+ const removeToast=entry=>{if(!entry||!visibleToasts.includes(entry))return;clearTimeout(entry.timer);stopProgress(entry);entry.element.classList.add('toast-leaving');setTimeout(()=>entry.element.remove(),180);visibleToasts.splice(visibleToasts.indexOf(entry),1)};
+ let hovered=false,focused=false;
+ const pause=()=>{if(record.timer){clearTimeout(record.timer);record.timer=0;record.remaining=Math.max(0,record.remaining-(Date.now()-record.started))}if(record.progress)item.classList.add('toast-paused')};
+ const resume=()=>{if(hovered||focused){pause();return}if(options.sticky||record.timer||!visibleToasts.includes(record))return;if(record.progress)item.classList.remove('toast-paused');record.started=Date.now();record.timer=setTimeout(()=>{record.timer=0;removeToast(record)},record.remaining)};
+ item.append(text);
+ if(options.action&&typeof options.action.onClick==='function'){
+  const action=document.createElement('button');action.type='button';action.className='toast-action';action.textContent=String(options.action.label||'Undo');
+  action.addEventListener('click',()=>{pause();stopProgress(record);Promise.resolve().then(()=>options.action.onClick()).catch(()=>{}).finally(()=>removeToast(record))});
+  item.append(action);
+ }
+ item.append(dismiss);
+ if(progress)item.append(progress);
+ dismiss.addEventListener('click',()=>removeToast(record));
+ item.addEventListener('mouseenter',()=>{hovered=true;pause()});item.addEventListener('mouseleave',()=>{hovered=false;resume()});
+ item.addEventListener('focusin',()=>{focused=true;pause()});item.addEventListener('focusout',event=>{if(!event.relatedTarget||!item.contains(event.relatedTarget))focused=false;resume()});
+ container.append(item);visibleToasts.push(record);
+ if(!options.sticky)resume();
+ return record.id;
+}
+window.showToast=showToast;
+function toast(message){
+ if(message&&typeof message==='object'&&message.toastShown)return;
+ if(typeof message==='string'&&recentApiErrorToast?.message===message&&Date.now()-recentApiErrorToast.at<2500)return;
+ showToast('info',message);
+}
+function storeFlashToast(type,message){try{sessionStorage.setItem('delivery-desk-toast',JSON.stringify({type,message}))}catch{}}
+function consumeFlashToast(){try{const raw=sessionStorage.getItem('delivery-desk-toast');if(!raw)return;sessionStorage.removeItem('delivery-desk-toast');const flash=JSON.parse(raw);if(!visibleToasts.some(item=>item.element.querySelector('.toast-message')?.textContent===flash.message))showToast(flash.type,flash.message)}catch{}}
+function apiFailure(status,path){
+ if(status===401){
+  if(path==='/login')return 'Please check your email and password.';
+  if(!['/me'].includes(path)){
+   storeFlashToast('error','Session expired. Please sign in again.');
+   clearTimeout(window.sessionExpiryTimer);
+   window.sessionExpiryTimer=setTimeout(()=>{stopAssignmentPolling();state.user=null;state.loginTime=null;state.csrf='';loginPage();consumeFlashToast()},2000);
+  }
+  return 'Session expired. Please sign in again.';
+ }
+ if(status===403)return "You don't have permission to do this";
+ if(status===422)return 'Please fill in the required fields';
+ if(status>=500)return "Couldn't save changes. Please try again.";
+ if(status===400&&path==='/password')return 'Current password is incorrect.';
+ if(status===400&&['/auth/email-code/verify','/auth/mfa/verify','/auth/password/reset'].includes(path))return 'The code is incorrect or has expired. Please check it and try again.';
+ if(status===409)return 'This issue changed. Reload it and try again.';
+ if(status===410)return 'Your sign-in session expired. Please start again.';
+ if(status===429)return 'Too many attempts. Please wait and try again.';
+ if(status===404)return 'The requested item could not be found.';
+ if(status===400)return 'Please review the information and try again.';
+ return "Couldn't save changes. Please try again.";
+}
+function lockSubmitForm(){
+ const form=document.activeElement?.closest?.('form');if(!form)return()=>{};
+ const buttons=[...form.querySelectorAll('button[type="submit"],button:not([type])')].map(button=>[button,button.disabled]);
+ buttons.forEach(([button])=>button.disabled=true);
+ return()=>buttons.forEach(([button,wasDisabled])=>{if(!wasDisabled&&button.isConnected)button.disabled=false});
+}
 async function api(path,options={}){
- const headers={...(options.body instanceof FormData?{}:{'Content-Type':'application/json'}),'X-CSRF-Token':state.csrf,...options.headers};
- const response=await fetch('/api'+path,{...options,headers,credentials:'same-origin'});
- const data=await response.json().catch(()=>({detail:'The server could not complete this request'}));
- if(!response.ok){if(response.status===401&&path!='/login'){state.user=null;state.loginTime=null;loginPage()}throw Error(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail))}
- return data;
+ const unlock=lockSubmitForm();
+ try{
+  const headers={...(options.body instanceof FormData?{}:{'Content-Type':'application/json'}),'X-CSRF-Token':state.csrf,...options.headers};
+  let response;
+  try{response=await fetch('/api'+path,{...options,headers,credentials:'same-origin'})}
+  catch{
+   const error=new Error("Couldn't save changes. Please try again.");error.status=0;error.toastShown=true;recentApiErrorToast={message:error.message,at:Date.now()};showToast('error',error.message);throw error;
+  }
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok){const message=apiFailure(response.status,path),error=new Error(message);error.status=response.status;error.toastShown=true;recentApiErrorToast={message,at:Date.now()};if(!(response.status===401&&path==='/me'))showToast(response.status===422?'warning':'error',message);throw error}
+  return data;
+ }finally{unlock()}
+}
+let formDirty=false;
+let requiredToastAt=0;
+document.addEventListener('invalid',e=>{if(!e.target.required||Date.now()-requiredToastAt<1200)return;requiredToastAt=Date.now();showToast('warning','Please fill in the required fields')},true);
+document.addEventListener('input',e=>{if(e.target.form&&e.target.form.id!=='a-form'&&e.target.form.id!=='login-form')formDirty=true});
+document.addEventListener('change',e=>{if(e.target.form&&e.target.form.id!=='a-form'&&e.target.form.id!=='login-form')formDirty=true});
+window.addEventListener?.('beforeunload',e=>{if(!formDirty)return;e.preventDefault();e.returnValue=''});
+function confirmDiscardChanges(){
+ if(!formDirty)return true;
+ if(window.confirm('You have unsaved changes. Leave this form and discard them?')){formDirty=false;return true}
+ showToast('warning','You have unsaved changes. Save or discard them before leaving.');return false;
+}
+document.addEventListener('click',e=>{
+ if(!formDirty)return;
+ const target=e.target.closest('[data-page],[data-tab],[data-issue],[data-client],[data-release],[data-metric],[data-archive],[data-action]');
+ if(!target)return;
+ const action=target.dataset.action;
+ if(action&&!['logout','my-assignments','new-issue','close-modal','export','table-view','board-view','review','clear-filters','new-release','release-issues','new-user','change-password','download-archive'].includes(action))return;
+ if(confirmDiscardChanges())return;
+ e.preventDefault();e.stopImmediatePropagation();
+},true);
+let assignmentPollTimer=0;
+function playAssignmentSound(){
+ try{
+  if(localStorage.getItem('delivery-desk-muted')==='true')return;
+  const AudioContext=window.AudioContext||window.webkitAudioContext;if(!AudioContext)return;
+  const context=new AudioContext();if(context.state!=='running'){context.close().catch(()=>{});return}
+  const oscillator=context.createOscillator(),gain=context.createGain();
+  oscillator.frequency.value=660;gain.gain.value=0.045;oscillator.connect(gain);gain.connect(context.destination);
+  oscillator.start();oscillator.stop(context.currentTime+0.12);oscillator.onended=()=>context.close().catch(()=>{});
+ }catch{}
+}
+async function pollAssignments(){
+ if(!state.user)return;
+ try{
+  const result=await api('/assignments/unseen');
+  state.assignmentCount=result.count||0;
+  const badge=$('#assignment-badge');if(badge){badge.textContent=state.assignmentCount?String(state.assignmentCount):'';badge.hidden=!state.assignmentCount}
+  const newAssignments=result.new_assignments||[];
+  for(const item of newAssignments)showToast('info',`Issue #${item.issue_id} assigned to you`);
+  if(newAssignments.length)playAssignmentSound();
+ }catch{}
+}
+function startAssignmentPolling(){
+ if(assignmentPollTimer)return;
+ pollAssignments();assignmentPollTimer=setInterval(pollAssignments,45000);
+}
+function stopAssignmentPolling(){clearInterval(assignmentPollTimer);assignmentPollTimer=0}
+function assignmentMuteButton(){
+ let muted=false;try{muted=localStorage.getItem('delivery-desk-muted')==='true'}catch{}
+ return `<button type="button" class="assignment-mute" data-action="toggle-assignment-sound" aria-pressed="${muted}" aria-label="${muted?'Unmute':'Mute'} assignment notification sound" title="${muted?'Unmute':'Mute'} assignment sound">${muted?'Sound off':'Sound on'}</button>`;
+}
+async function copyText(text){
+ if(navigator.clipboard?.writeText)return navigator.clipboard.writeText(text);
+ const input=document.createElement('textarea');input.value=text;input.setAttribute('readonly','');input.style.position='fixed';input.style.opacity='0';document.body.append(input);input.select();
+ const copied=document.execCommand('copy');input.remove();if(!copied)throw new Error('Could not copy the issue link');
 }
 function pill(v){let c='';if(['Closed','Resolved','Met','On Track','Released','On Plan','Confirmed'].includes(v))c='green';else if(['In Progress','In QA','Development','Triaged','Planned'].includes(v))c='blue';else if(['Breached','S1 - Critical','P1 - Immediate','Overdue','Slipped','Reopened'].includes(v))c='red';else if(['At Risk','S2 - High','P2 - High','On Hold / Need Info','Needs resolution date'].includes(v))c='amber';else if(v==='Fixed - Awaiting QA')c='purple';return `<span class="pill ${c}">${esc(v||'Unclassified')}</span>`}
 function heading(title,sub,actions=''){return `<div class="heading"><div><div class="eyebrow" style="margin-bottom:8px">DELIVERY WORKSPACE</div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div><div class="actions">${actions}</div></div>`}
@@ -32,10 +176,11 @@ async function loadData(){const [bugs,rels]=await Promise.all([api('/issues'),cl
 function availablePages(){return Object.keys(labels).filter(p=>clientRole()?['dashboard','issues','board','clients','reports','settings'].includes(p):['archive','audit'].includes(p)?manager():true)}
 function shell(){
  const pages=availablePages();if(!pages.includes(state.page))state.page='dashboard';
- $('#app').innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand"><img class="bancapp-brand" src="/static/bancapp-logo.png" alt="BancApp Automation"></div><div class="workspace"><span class="avatar">B</span><div>Bancapp Automation<div class="muted small" style="font-size:9px;margin-top:4px">Delivery Desk</div></div><span style="margin-left:auto;color:#89977b">⌄</span></div><div class="nav-label">WORKSPACE</div><nav>${pages.filter(p=>!['settings','audit','archive'].includes(p)).map(p=>`<button class="nav-item ${state.page===p?'active':''}" data-page="${p}"><span class="icon">${icons[p]}</span>${labels[p]}${p==='issues'?`<span class="count">${state.issues.length}</span>`:''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="help-card"><strong>One place. Every delivery.</strong><p class="muted" style="margin-top:5px">Track ownership, fixes and client commitments from report to closure.</p></div>${pages.filter(p=>['archive','audit','settings'].includes(p)).map(p=>`<button class="nav-item ${state.page===p?'active':''}" data-page="${p}"><span class="icon">${icons[p]}</span>${labels[p]}</button>`).join('')}<div class="profile"><span class="avatar">${esc(initials(state.user.name))}</span><div class="profile-text"><strong>${esc(state.user.name)}</strong><span>${esc(state.user.role)}</span></div><button data-action="logout" title="Sign out" aria-label="Sign out">↪</button></div></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">Workspace <span style="margin:0 12px;color:#c0c8bc">/</span><strong>${esc(labels[state.page])}</strong></div><select class="mobile-nav" aria-label="Navigation" id="mobile-nav">${pages.map(p=>`<option value="${p}" ${state.page===p?'selected':''}>${labels[p]}</option>`).join('')}</select><div class="top-actions"><input class="search-global" id="global-search" placeholder="Search issues…" aria-label="Search all issues"><span class="date">${new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}</span><span class="db-dot"><i class="dot"></i> PostgreSQL connected</span></div></header><div class="content" id="content"></div></main></div>`;
+ $('#app').innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand"><img class="bancapp-brand" src="/static/bancapp-logo.png" alt="BancApp Automation"></div><div class="workspace"><span class="avatar">B</span><div>Bancapp Automation<div class="muted small" style="font-size:9px;margin-top:4px">Delivery Desk</div></div><span style="margin-left:auto;color:#89977b">⌄</span></div><div class="nav-label">WORKSPACE</div><nav>${pages.filter(p=>!['settings','audit','archive'].includes(p)).map(p=>`<button class="nav-item ${state.page===p?'active':''}" data-page="${p}"><span class="icon">${icons[p]}</span>${labels[p]}${p==='issues'?`<span class="count">${state.issues.length}</span>`:''}</button>`).join('')}</nav><div class="sidebar-bottom"><div class="help-card"><strong>One place. Every delivery.</strong><p class="muted" style="margin-top:5px">Track ownership, fixes and client commitments from report to closure.</p></div>${pages.filter(p=>['archive','audit','settings'].includes(p)).map(p=>`<button class="nav-item ${state.page===p?'active':''}" data-page="${p}"><span class="icon">${icons[p]}</span>${labels[p]}</button>`).join('')}<div class="profile"><span class="avatar">${esc(initials(state.user.name))}</span><div class="profile-text"><strong>${esc(state.user.name)}</strong><span>${esc(state.user.role)}</span></div><button data-action="logout" title="Sign out" aria-label="Sign out">↪</button></div></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">Workspace <span style="margin:0 12px;color:#c0c8bc">/</span><strong>${esc(labels[state.page])}</strong></div><select class="mobile-nav" aria-label="Navigation" id="mobile-nav">${pages.map(p=>`<option value="${p}" ${state.page===p?'selected':''}>${labels[p]}</option>`).join('')}</select><div class="top-actions"><input class="search-global" id="global-search" placeholder="Search issues…" aria-label="Search all issues"><button type="button" class="assignment-link" data-action="my-assignments">My assignments <span id="assignment-badge" class="assignment-badge" hidden></span></button>${assignmentMuteButton()}<span class="date">${new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}</span><span class="db-dot"><i class="dot"></i> PostgreSQL connected</span></div></header><div class="content" id="content"></div></main></div>`;
+ const badge=$('#assignment-badge');if(badge){badge.textContent=state.assignmentCount?String(state.assignmentCount):'';badge.hidden=!state.assignmentCount}
 }
 async function renderPage(){
- if(!state.user)return loginPage();shell();const root=$('#content');root.innerHTML='<div class="starting">Loading workspace…</div>';
+ if(!state.user)return loginPage();startAssignmentPolling();shell();const root=$('#content');root.innerHTML='<div class="starting">Loading workspace…</div>';
  try{const page=state.page;
  if(page==='dashboard')root.innerHTML=dashboard();
  if(page==='issues'||page==='board')root.innerHTML=issuePage(page==='board');
@@ -105,21 +250,22 @@ function drawIssue(){const {issue:b,comments,attachments,history}=state.drawer;l
  }
  if(active==='Discussion')content+=`<section class="form-section"><h3>Discussion & updates</h3>${comments.map(c=>`<article class="comment"><div class="comment-top"><strong>${esc(c.name)} ${c.internal?'<span class="pill amber">Internal note</span>':''}</strong><span class="muted">${esc(new Date(c.created_at).toLocaleString('en-IN'))}</span></div><p>${esc(c.body)}</p></article>`).join('')||'<p class="body-copy">No discussion yet. Add an update below.</p>'}${hasRight('comment')?`<form id="comment-form" style="margin-top:20px"><div class="field"><label for="comment-body">Add an update</label><textarea id="comment-body" required maxlength="20000" placeholder="Share progress, a question or verification evidence…"></textarea></div><div class="form-footer">${!clientRole()?'<label class="inline-check" style="margin-right:auto"><input type="checkbox" id="internal-note"> Internal note (hidden from clients)</label>':''}<button class="btn primary">Post update</button></div></form>`:''}</section><section class="form-section"><h3>Shared attachments</h3><p class="body-copy" style="margin-bottom:15px">Attachments are visible to anyone with access to this issue. Maximum 20 MB each.</p>${attachmentGroupsHTML(attachments)}</section>`;
  if(active==='Activity')content+=history.map(h=>`<div class="history"><strong>${esc(h.action)}</strong><p>${esc(h.actor)} · ${esc(new Date(h.created_at).toLocaleString('en-IN'))}</p>${Object.entries(h.changes).map(([k,v])=>`<p><b>${esc(state.meta.fields.find(f=>f.key===k)?.label||k)}</b>: ${v&&typeof v==='object'&&'from'in v?`${esc(v.from||'Blank')} → ${esc(v.to||'Blank')}`:esc(typeof v==='object'?JSON.stringify(v):v)}</p>`).join('')}</div>`).join('')||'<div class="empty">No activity recorded after import.</div>';
- $('#modal').innerHTML=drawerFrame(b.title,b.bug_id,content,`<div class="drawer-actions">${pill(b.status)}${pill(b.severity)}<span class="muted small" style="margin-left:auto">Revision ${b.revision}</span></div>`);
+ $('#modal').innerHTML=drawerFrame(b.title,b.bug_id,content,`<div class="drawer-actions"><button type="button" class="btn" data-copy-issue="${attr(b.bug_id)}">Copy issue link</button>${pill(b.status)}${pill(b.severity)}<span class="muted small" style="margin-left:auto">Revision ${b.revision}</span></div>`);
  $('#issue-form')?.addEventListener('submit',saveIssue);
- $('#comment-form')?.addEventListener('submit',async e=>{e.preventDefault();const btt=$('button',e.target);btt.disabled=true;try{await api(`/issues/${b.bug_id}/comments`,{method:'POST',body:JSON.stringify({body:$('#comment-body').value,internal:$('#internal-note')?.checked||false})});state.drawer=await api('/issues/'+b.bug_id);drawIssue();toast('Update added')}catch(err){toast(err.message);btt.disabled=false}});
- $$('[data-issue-upload]').forEach(input=>input.addEventListener('change',async e=>{const errors=[];for(const f of e.target.files){if(f.size>20971520){errors.push(f.name+': exceeds 20 MB');continue}let form=new FormData();form.append('file',f);try{await api(`/issues/${b.bug_id}/attachments`,{method:'POST',body:form})}catch(err){errors.push(f.name+': '+err.message)}}state.drawer=await api('/issues/'+b.bug_id);drawIssue();toast(errors.length?errors.join(' · '):'Attachments uploaded')}));
+ $('#comment-form')?.addEventListener('submit',async e=>{e.preventDefault();const btt=$('button',e.target);btt.disabled=true;try{const result=await api(`/issues/${b.bug_id}/comments`,{method:'POST',body:JSON.stringify({body:$('#comment-body').value,internal:$('#internal-note')?.checked||false})});formDirty=false;state.drawer=await api('/issues/'+b.bug_id);drawIssue();showToast('success',result.message||'Comment added')}catch(err){toast(err.message);btt.disabled=false}});
+ $$('[data-issue-upload]').forEach(input=>input.addEventListener('change',async e=>{const errors=[];let uploaded=0;for(const f of e.target.files){if(f.size>20971520){errors.push(f.name+': exceeds 20 MB');continue}let form=new FormData();form.append('file',f);try{await api(`/issues/${b.bug_id}/attachments`,{method:'POST',body:form});uploaded++}catch(err){errors.push(f.name+': '+err.message)}}state.drawer=await api('/issues/'+b.bug_id);drawIssue();if(uploaded)showToast('success','Attachment uploaded');if(errors.length)$('#modal .drawer-content')?.insertAdjacentHTML('afterbegin',`<div class="error">${errors.map(esc).join('<br>')}</div>`)}));
 }
-async function saveIssue(e){e.preventDefault();const form=e.target,b=state.drawer.issue;let data={};for(const [k,v]of new FormData(form)){const val=v||null;if(String(b[k]??'')!==String(val??''))data[k]=val}const button=$('button[type="submit"]',form);button.disabled=true;$('#issue-error').textContent='';try{await api('/issues/'+b.bug_id,{method:'PATCH',body:JSON.stringify({revision:b.revision,data})});state.drawer=await api('/issues/'+b.bug_id);await loadData();await renderPage();drawIssue();toast('Issue saved')}catch(err){$('#issue-error').textContent=err.message;button.disabled=false}}
-function newIssue(){const keys=clientRole()?['title','client','issue_type','client_ticket_ref','environment','steps_to_reproduce','expected_result','actual_result']:['title','issue_type','bucket','client','date_reported','source','severity','priority','product_module','environment','status','assigned_to','process_spoc','expected_result','actual_result'];const d={date_reported:new Date().toLocaleDateString('en-CA'),status:'New',issue_type:'Bug'};$('#modal').innerHTML=drawerFrame('Create an issue','NEW RECORD',`<form id="new-issue-form"><div class="form-grid">${keys.map(k=>state.meta.fields.find(f=>f.key===k)).filter(Boolean).map(f=>fieldHtml(f,d)).join('')}</div><div class="error" id="new-error"></div><div class="form-footer"><button class="btn" type="button" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Create issue</button></div></form>`);$('#new-issue-form').onsubmit=async e=>{e.preventDefault();const button=$('button[type="submit"]',e.target);button.disabled=true;let data=Object.fromEntries(new FormData(e.target));try{let b=await api('/issues',{method:'POST',body:JSON.stringify({data})});await loadData();await renderPage();await openIssue(b.bug_id);toast('Issue created')}catch(err){$('#new-error').textContent=err.message;button.disabled=false}}}
+async function saveIssue(e){e.preventDefault();const form=e.target,b=state.drawer.issue;let data={};for(const [k,v]of new FormData(form)){const val=v||null;if(String(b[k]??'')!==String(val??''))data[k]=val}const button=$('button[type="submit"]',form);button.disabled=true;$('#issue-error').textContent='';try{const result=await api('/issues/'+b.bug_id,{method:'PATCH',body:JSON.stringify({revision:b.revision,data})});formDirty=false;state.drawer=await api('/issues/'+b.bug_id);await loadData();await renderPage();drawIssue();showToast('success',data.priority?`Priority set to ${data.priority}`:result.message||'Issue updated successfully')}catch(err){$('#issue-error').textContent=err.message;button.disabled=false}}
+function newIssue(){const keys=clientRole()?['title','client','issue_type','client_ticket_ref','environment','steps_to_reproduce','expected_result','actual_result']:['title','issue_type','bucket','client','date_reported','source','severity','priority','product_module','environment','status','assigned_to','process_spoc','expected_result','actual_result'];const d={date_reported:new Date().toLocaleDateString('en-CA'),status:'New',issue_type:'Bug'};$('#modal').innerHTML=drawerFrame('Create an issue','NEW RECORD',`<form id="new-issue-form"><div class="form-grid">${keys.map(k=>state.meta.fields.find(f=>f.key===k)).filter(Boolean).map(f=>fieldHtml(f,d)).join('')}</div><div class="error" id="new-error"></div><div class="form-footer"><button class="btn" type="button" data-action="close-modal">Cancel</button><button class="btn primary" type="submit">Create issue</button></div></form>`);$('#new-issue-form').onsubmit=async e=>{e.preventDefault();const button=$('button[type="submit"]',e.target);button.disabled=true;let data=Object.fromEntries(new FormData(e.target));try{let b=await api('/issues',{method:'POST',body:JSON.stringify({data})});formDirty=false;await loadData();await renderPage();await openIssue(b.bug_id);showToast('success',b.message||`Issue #${b.bug_id} created successfully`)}catch(err){$('#new-error').textContent=err.message;button.disabled=false}}}
 function openRelease(id){const r=state.releases.find(x=>x.release_id===id)||{};const locked=!manager();$('#modal').innerHTML=drawerFrame(r.release_id||'Plan a release','RELEASE PLANNING',`<form id="release-form"><div class="form-grid">${[['release_id','Release ID','text'],['version','Version','text'],['planned_date','Planned date','date'],['actual_date','Actual date','date']].map(([k,l,t])=>`<div class="field"><label>${l}</label><input name="${k}" type="${t}" value="${attr(r[k]||'')}" ${['release_id','version','planned_date'].includes(k)?'required':''} ${locked||k==='release_id'&&id?'readonly':''}></div>`).join('')}<div class="field"><label>Type</label><select name="type" ${locked?'disabled':''}>${optionList(state.meta.lists['Release Type'],r.type,'Choose type')}</select></div><div class="field"><label>Status</label><select name="status" ${locked?'disabled':''}>${optionList(state.meta.lists['Release Status'],r.status||'Planned','Choose status')}</select></div><div class="field wide"><label>Scope / notes</label><textarea name="notes" ${locked?'readonly':''}>${esc(r.notes||'')}</textarea></div></div><div class="error" id="release-error"></div><div class="form-footer">${id?btn('release-issues','View planned issues','',`data-id="${attr(id)}"`):''}${!locked?'<button class="btn primary" type="submit">Save release</button>':''}</div></form><div class="banner" style="margin-top:22px">A release is blocked by unresolved release blockers or S1/S2 defects until their fixes have passed designated testing and are ready for deployment.</div>`);$('#release-form').onsubmit=async e=>{e.preventDefault();let d=Object.fromEntries(new FormData(e.target));d.actual_date=d.actual_date||null;if(r.revision)d.revision=r.revision;try{await api('/releases/'+encodeURIComponent(d.release_id),{method:'PUT',body:JSON.stringify(d)});closeModal();await loadData();await renderPage();toast('Release saved')}catch(err){$('#release-error').textContent=err.message}}}
 function openUser(id){const u=state.users.find(x=>x.id===Number(id))||{role:'editor',clients:[],active:true};$('#modal').innerHTML=drawerFrame(u.name||'Add a team member','USER ACCESS',`<form id="user-form"><div class="form-grid"><div class="field"><label>Name</label><input name="name" required value="${attr(u.name||'')}"></div><div class="field"><label>Email</label><input type="email" name="email" required value="${attr(u.email||'')}"></div><div class="field"><label>Role</label><select name="role">${state.meta.roles.map(r=>`<option ${r===u.role?'selected':''}>${r}</option>`).join('')}</select></div><div class="field"><label>${id?'New password (blank to retain)':'Initial password (12+ characters)'}</label><input type="password" name="password" minlength="12" autocomplete="new-password" ${id?'':'required'}></div><div class="field wide"><label>Assigned clients (for client role)</label><select name="clients" multiple style="height:150px">${clientNames().filter(n=>!['All','(All tenants)'].includes(n)).map(n=>`<option ${u.clients.includes(n)?'selected':''}>${esc(n)}</option>`).join('')}</select><small class="muted">Use Ctrl / Command to select multiple clients. Broad “All” records remain internal.</small></div><label class="inline-check"><input type="checkbox" name="active" ${u.active?'checked':''}> Account active</label></div><div class="error" id="user-error"></div><div class="form-footer"><button class="btn primary" type="submit">Save user</button></div></form>`);$('#user-form').onsubmit=async e=>{e.preventDefault();const f=e.target;const d={email:f.elements.email.value,name:f.elements.name.value,role:f.elements.role.value,password:f.elements.password.value,active:f.elements.active.checked,clients:[...f.elements.clients.selectedOptions].map(o=>o.value)};try{await api('/users'+(id?'/'+id:''),{method:id?'PUT':'POST',body:JSON.stringify(d)});closeModal();state.meta=await api('/meta');await renderPage();toast('User access saved')}catch(err){$('#user-error').textContent=err.message}}}
-function changePassword(){ $('#modal').innerHTML=drawerFrame('Change your password','ACCOUNT',`<form id="password-form"><div class="field"><label>Current password</label><input name="current_password" type="password" autocomplete="current-password" required></div><div class="field" style="margin-top:20px"><label>New password (12+ characters)</label><input name="new_password" type="password" autocomplete="new-password" minlength="12" required></div><div class="error" id="password-error"></div><div class="form-footer"><button class="btn primary">Change password</button></div></form>`);$('#password-form').onsubmit=async e=>{e.preventDefault();try{await api('/password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});closeModal();state.user=null;loginPage();toast('Password changed. Sign in again.')}catch(err){$('#password-error').textContent=err.message}} }
+function changePassword(){ $('#modal').innerHTML=drawerFrame('Change your password','ACCOUNT',`<form id="password-form"><div class="field"><label>Current password</label><input name="current_password" type="password" autocomplete="current-password" required></div><div class="field" style="margin-top:20px"><label>New password (12+ characters)</label><input name="new_password" type="password" autocomplete="new-password" minlength="12" required></div><div class="error" id="password-error"></div><div class="form-footer"><button class="btn primary">Change password</button></div></form>`);$('#password-form').onsubmit=async e=>{e.preventDefault();const button=$('button[type="submit"]',e.target);button.disabled=true;try{const result=await api('/password',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});formDirty=false;closeModal();state.user=null;loginPage();showToast('success',result.message||'Password updated successfully')}catch(err){$('#password-error').textContent=err.message;button.disabled=false}} }
 function exportData(){const p=new URLSearchParams();if(['issues','board'].includes(state.page)){for(const[k,v]of Object.entries(state.filter)){if(v&&['q','status','client','severity','review','release'].includes(k))p.set(k,v);if(k==='owner'&&v)p.set('assigned_to',v)}if(state.filter.open)p.set('open_closed','Open');if(state.filter.closed)p.set('open_closed','Closed');if(state.filter.breached)p.set('sla_status','Breached')}window.location.href='/api/export/issues.csv?'+p.toString()}
-async function navigate(page){state.page=page;state.filter={};await renderPage()}
+async function navigate(page){if(!confirmDiscardChanges())return;state.page=page;state.filter={};await renderPage()}
 document.addEventListener('click',async e=>{
- const t=e.target.closest('[data-page],[data-action],[data-issue],[data-metric],[data-client],[data-release],[data-user],[data-tab],[data-archive]');if(!t)return;
+ const t=e.target.closest('[data-page],[data-action],[data-issue],[data-metric],[data-client],[data-release],[data-user],[data-tab],[data-archive],[data-copy-issue]');if(!t)return;
  try{
+ if(t.dataset.copyIssue){const link=new URL('/',window.location.origin||location.href);link.searchParams.set('issue',t.dataset.copyIssue);try{await copyText(link.href);showToast('info','Issue link copied to clipboard')}catch{showToast('warning','Could not copy the issue link. Please copy the URL from your browser.')}return}
  if(t.dataset.page)return navigate(t.dataset.page);
  if(t.dataset.issue)return openIssue(t.dataset.issue);
  if(t.dataset.client){state.page='issues';state.filter={client:t.dataset.client};return renderPage()}
@@ -129,8 +275,10 @@ document.addEventListener('click',async e=>{
  if(t.dataset.archive){$$('[data-archive]').forEach(x=>x.classList.toggle('selected',x===t));$('#archive-sheet').innerHTML=archiveTable(t.dataset.archive);return}
  if(t.dataset.metric){state.filter={};if(t.dataset.metric!=='all')state.filter[t.dataset.metric]=true;state.page='issues';return renderPage()}
  const a=t.dataset.action;
- if(a==='logout'){await api('/logout',{method:'POST'});state.user=null;state.loginTime=null;state.csrf='';return loginPage()}
- if(a==='new-issue')return newIssue();if(a==='close-modal')return closeModal();if(a==='export')return exportData();if(a==='print')return window.print();
+ if(a==='logout'){await api('/logout',{method:'POST'});stopAssignmentPolling();state.user=null;state.loginTime=null;state.csrf='';return loginPage()}
+ if(a==='my-assignments'){await api('/assignments/seen',{method:'POST'});state.assignmentCount=0;state.page='issues';state.filter={owner:state.user.name};return renderPage()}
+ if(a==='toggle-assignment-sound'){const muted=localStorage.getItem('delivery-desk-muted')==='true';localStorage.setItem('delivery-desk-muted',String(!muted));t.outerHTML=assignmentMuteButton();return}
+ if(a==='new-issue')return newIssue();if(a==='close-modal'){formDirty=false;return closeModal()}if(a==='export')return exportData();if(a==='print')return window.print();
  if(a==='review'){state.page='issues';state.filter={review:true};return renderPage()}
  if(a==='clear-filters'){state.filter={};return renderPage()}
  if(a==='table-view'||a==='board-view'){state.page=a==='table-view'?'issues':'board';return renderPage()}
@@ -141,8 +289,8 @@ document.addEventListener('click',async e=>{
  if(a==='download-archive'){const blob=new Blob([JSON.stringify(state.archive,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download='Reconsyde_Source_Archive.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
  }catch(err){toast(err.message)}
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();if(e.key==='Enter'&&e.target.matches('[data-issue],[data-client],[data-release]'))e.target.click();if(e.target.id==='global-search'&&e.key==='Enter'){state.page='issues';state.filter={q:e.target.value};renderPage()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!confirmDiscardChanges())return;closeModal()}if(e.key==='Enter'&&e.target.matches('[data-issue],[data-client],[data-release]'))e.target.click();if(e.target.id==='global-search'&&e.key==='Enter'){if(!confirmDiscardChanges())return;state.page='issues';state.filter={q:e.target.value};renderPage()}});
 document.addEventListener('input',e=>{if(e.target.id==='filter-search'){state.filter.q=e.target.value;updateResults()}});
 document.addEventListener('change',e=>{if(e.target.dataset.filter){state.filter[e.target.dataset.filter]=e.target.value;updateResults()}if(e.target.id==='mobile-nav')navigate(e.target.value);if(e.target.id==='master-kind')$('#master-values').innerHTML=state.settings.lists[e.target.value].map(pill).join('')});
 document.addEventListener('submit',async e=>{if(e.target.id!=='sla-form')return;e.preventDefault();let data=structuredClone(state.settings.sla);$$('[data-sla]',e.target).forEach(el=>data[Number(el.dataset.sla)][el.dataset.key]=el.type==='number'?Number(el.value):el.value);try{await api('/settings/sla',{method:'PUT',body:JSON.stringify({data})});state.meta=await api('/meta');await loadData();toast('SLA policy saved');await renderPage()}catch(err){$('#sla-error').textContent=err.message}});
-(async()=>{try{const r=await api('/me');state.user=r.user;state.csrf=r.csrf;state.loginTime=r.login_time;state.meta=await api('/meta');await loadData();await renderPage()}catch(e){loginPage()}})();
+(async()=>{try{const r=await api('/me');state.user=r.user;state.csrf=r.csrf;state.loginTime=r.login_time;state.meta=await api('/meta');await loadData();await renderPage();const issueId=new URLSearchParams(window.location.search||'').get('issue');if(issueId)await openIssue(issueId)}catch(e){loginPage()}})();

@@ -38,6 +38,8 @@ def action(issue_id:str,body:Action,u=Depends(m.auth)):
         if row['revision']!=body.revision:raise HTTPException(409,'Issue changed; reload it before proceeding')
         record_breaches(c)
         d=dict(row['data'])
+        previous_assignee=d.get('assignee_user_id')
+        previous_status=d.get('status')
         if body.action in {'assign','reassign'}:
             if d.get('workflow_route') and d.get('assignee_user_id')!=u['id'] and u['role'] not in ADMIN_ROLES and u['role'] not in {'process_designer','quality_analyst'}:raise HTTPException(403,'You can only reassign work currently in your tray')
             if d.get('status') in {'Closed','Duplicate'}:raise HTTPException(422,'The designated tester must reopen this issue first')
@@ -76,9 +78,17 @@ def action(issue_id:str,body:Action,u=Depends(m.auth)):
             if body.action=='reopen' and d.get('status') not in {'Closed','Duplicate'}:raise HTTPException(422,'Only closed issues can be reopened')
             workflow.return_fix(c,d,u,body.note)
         c.execute('UPDATE issues SET data=%s,revision=revision+1,updated_at=now() WHERE id=%s',(Jsonb(d),issue_id))
+        if d.get('assignee_user_id')!=previous_assignee:
+            m.record_assignment(c,issue_id,d.get('assignee_user_id'))
         workflow.sync_knowledge(c,d);notify_issue(c,d,body.action.replace('_',' ').title())
         m.audit(c,u['email'],'Workflow: '+body.action,issue_id,{'note':body.note,'fields':{key:{'from':row['data'].get(key),'to':value} for key,value in d.items() if row['data'].get(key)!=value}})
-        return m.enrich(c,m.get_issue(c,issue_id,u))
+        result=m.enrich(c,m.get_issue(c,issue_id,u))
+        messages=[]
+        if d.get('assignee_user_id')!=previous_assignee:messages.append(f"Assigned to {d.get('assigned_to') or 'user'}")
+        if d.get('status')!=previous_status:messages.append(f"Status changed to {d.get('status')}")
+        result['messages']=messages
+        result['message']=messages[0] if messages else 'Workflow updated'
+        return result
 
 def hours(start,end):return round((end-start).total_seconds()/3600,2) if start and end else None
 def avg(values):return round(mean(values),2) if values else None
@@ -86,7 +96,7 @@ def avg(values):return round(mean(values),2) if values else None
 def performance_data(c,developer_id=None,team='',since='',until='',request_type=''):
     record_breaches(c)
     people=c.execute('SELECT * FROM users WHERE role=ANY(%s) ORDER BY name',(list(DEV_ROLES|{'process_designer','quality_analyst'}),)).fetchall()
-    all_requests=[r['data'] for r in c.execute('SELECT data FROM issues').fetchall()]
+    all_requests=[r['data'] for r in c.execute('SELECT data FROM live_issues').fetchall()]
     issues=[r for r in all_requests if request_kind(r)=='Bug']
     bug_ids={r['bug_id'] for r in issues}
     breach_rows=c.execute('SELECT * FROM sla_breaches').fetchall()
@@ -137,7 +147,7 @@ def drill(uid:int,u=Depends(m.auth)):
     m.require_action(u,'performance')
     with m.db() as c:
         related={r['issue_id'] for r in c.execute('SELECT DISTINCT issue_id FROM work_cycles WHERE developer_id=%s',(uid,)).fetchall()}
-        return [m.enrich(c,r) for r in c.execute('SELECT * FROM issues').fetchall() if r['id'] in related or any(r['data'].get(k)==uid for k in ['reported_against_user_id','tester_user_id','reporter_user_id','assignee_user_id'])]
+        return [m.enrich(c,r) for r in c.execute('SELECT * FROM live_issues').fetchall() if r['id'] in related or any(r['data'].get(k)==uid for k in ['reported_against_user_id','tester_user_id','reporter_user_id','assignee_user_id'])]
 
 def normalize(text):return ' '.join(re.findall(r'[a-z0-9]+',text.lower()))
 STOP={'the','a','an','to','is','are','of','in','on','and','for','with','it','this','that','how','can','i','my','we','please','issue','bug','help','me','not','when'}
@@ -266,7 +276,7 @@ def export_dataset(kind,u,q='',client='',status='',owner='',since='',until='',se
         if kind=='audit':
             m.require(u,{'admin','manager'});rows=c.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 2000').fetchall();keys=['created_at','actor','action','issue_id','request_kind','changes']
             for d in rows:
-                issue=c.execute('SELECT data FROM issues WHERE id=%s',(d['issue_id'],)).fetchone() if d.get('issue_id') else None
+                issue=c.execute('SELECT data FROM live_issues WHERE id=%s',(d['issue_id'],)).fetchone() if d.get('issue_id') else None
                 d['request_kind']=request_kind(issue['data']) if issue else ''
             return 'Audit history',keys,[[str(d.get(k)) for k in keys] for d in rows]
         if kind!='issues':raise HTTPException(404,'Unknown report')
@@ -304,7 +314,7 @@ def issue_record(issue_id:str,fmt:str,u=Depends(m.auth)):
 @router.get('/documents')
 def documents(u=Depends(m.auth)):
     with m.db() as c:
-        rows=c.execute("SELECT a.id,a.issue_id,a.name,a.size,a.created_at,i.data,u.name AS uploaded_by FROM attachments a JOIN issues i ON i.id=a.issue_id JOIN users u ON u.id=a.user_id WHERE a.category='supporting_document' ORDER BY a.created_at DESC").fetchall()
+        rows=c.execute("SELECT a.id,a.issue_id,a.name,a.size,a.created_at,i.data,u.name AS uploaded_by FROM attachments a JOIN live_issues i ON i.id=a.issue_id JOIN users u ON u.id=a.user_id WHERE a.category='supporting_document' ORDER BY a.created_at DESC").fetchall()
         return [{**{k:r[k] for k in ['id','issue_id','name','size','created_at','uploaded_by']},'client':r['data'].get('client')} for r in rows if m.can_read(u,r['data'])]
 
 
@@ -312,7 +322,7 @@ def user_activity_data(c,u,since='',until='',uid=None):
     m.require_action(u,'manage_users')
     people=c.execute('SELECT id,name,email,role,active,last_login_at,last_action_at FROM users ORDER BY name').fetchall()
     if uid:people=[p for p in people if p['id']==uid]
-    events=c.execute("SELECT a.*,coalesce(i.data->>'issue_type','') AS issue_type FROM audit a LEFT JOIN issues i ON i.id=a.issue_id ORDER BY a.created_at DESC,a.id DESC").fetchall()
+    events=c.execute("SELECT a.*,coalesce(i.data->>'issue_type','') AS issue_type FROM audit a LEFT JOIN live_issues i ON i.id=a.issue_id ORDER BY a.created_at DESC,a.id DESC").fetchall()
     emails={p['email'] for p in people}
     selected=[{**e,'request_kind':request_kind({'issue_type':e['issue_type']}) if e['issue_id'] else ''} for e in events if (e.get('user_id') in {p['id'] for p in people} or e['actor'] in emails) and (not since or e['created_at'].date().isoformat()>=since) and (not until or e['created_at'].date().isoformat()<=until)]
     for p in people:

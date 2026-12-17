@@ -1,5 +1,54 @@
 /* Context-aware lifecycle forms. Fields are editable only at their relevant stage. */
 'use strict';
+const multiSelectInstances=new WeakMap();
+let activeMultiSelect=null,multiSelectId=0,multiSelectEventsReady=false;
+function initMultiSelect(selectElement){
+ if(!selectElement||selectElement.tagName!=='SELECT'||!selectElement.multiple)throw new TypeError('initMultiSelect requires a select[multiple] element');
+ if(multiSelectInstances.has(selectElement))return multiSelectInstances.get(selectElement).wrapper;
+ const wrapper=document.createElement('div'),trigger=document.createElement('button'),chips=document.createElement('span'),panel=document.createElement('div'),search=document.createElement('input'),allRow=document.createElement('label'),allCheckbox=document.createElement('input'),allText=document.createElement('span'),optionsList=document.createElement('div'),chevron=document.createElement('span');
+ const id=++multiSelectId,labelId=selectElement.getAttribute('aria-labelledby'),labelText=labelId?document.getElementById(labelId)?.textContent.trim():'';
+ wrapper.className='follower-multiselect';wrapper.dataset.multiSelectId=String(id);
+ trigger.type='button';trigger.className='follower-multiselect-trigger';trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-controls','follower-list-'+id);if(labelId)trigger.setAttribute('aria-labelledby',labelId);
+ chips.className='follower-multiselect-chips';
+ chevron.className='follower-multiselect-chevron';chevron.setAttribute('aria-hidden','true');
+ trigger.append(chips,chevron);
+ panel.className='follower-multiselect-panel';panel.hidden=true;
+ search.type='search';search.className='follower-multiselect-search';search.placeholder='search';search.setAttribute('aria-label','Search followers');search.autocomplete='off';
+ allRow.className='follower-multiselect-all';
+ allCheckbox.type='checkbox';allCheckbox.className='follower-multiselect-checkbox';allCheckbox.setAttribute('aria-label','Select all followers');allText.textContent='All';allRow.append(allCheckbox,allText);
+ optionsList.id='follower-list-'+id;optionsList.className='follower-multiselect-options';optionsList.setAttribute('role','listbox');optionsList.setAttribute('aria-multiselectable','true');if(labelText)optionsList.setAttribute('aria-label',labelText);
+ panel.append(search,allRow,optionsList);wrapper.append(trigger,panel);selectElement.insertAdjacentElement('afterend',wrapper);selectElement.style.display='none';selectElement.setAttribute('aria-hidden','true');selectElement.tabIndex=-1;
+ const optionRows=[];
+ function updateSelection(){
+  const selected=[...selectElement.options].filter(option=>option.selected),names=selected.map(option=>option.textContent.split(' · ')[0].trim());
+  chips.replaceChildren();
+  if(!names.length){const placeholder=document.createElement('span');placeholder.className='follower-multiselect-placeholder';placeholder.textContent='Select followers';chips.append(placeholder)}
+  else{names.slice(0,2).forEach(name=>{const chip=document.createElement('span');chip.className='follower-multiselect-chip';chip.textContent=name;chip.title=name;chips.append(chip)});if(names.length>2){const more=document.createElement('span');more.className='follower-multiselect-more';more.textContent='+'+(names.length-2)+' more';chips.append(more)}}
+  const chosen=selected.length,total=selectElement.options.length;allCheckbox.checked=total>0&&chosen===total;allCheckbox.indeterminate=chosen>0&&chosen<total;allCheckbox.disabled=total===0;
+  trigger.setAttribute('aria-label',(labelText||'Select followers')+': '+(names.length?names.join(', '):'none selected'));
+  optionRows.forEach(({option,checkbox,row})=>{checkbox.checked=option.selected;row.setAttribute('aria-selected',String(option.selected))});
+ }
+ function filterOptions(){
+  const query=search.value.trim().toLocaleLowerCase();
+  optionRows.forEach(({option,row})=>{row.hidden=query!==''&&!option.textContent.toLocaleLowerCase().includes(query)});
+ }
+ [...selectElement.options].forEach(option=>{
+  const name=option.textContent.split(' · ')[0].trim(),row=document.createElement('label'),checkbox=document.createElement('input'),text=document.createElement('span');
+  row.className='follower-multiselect-option';row.setAttribute('role','option');row.setAttribute('aria-selected',String(option.selected));
+  checkbox.type='checkbox';checkbox.className='follower-multiselect-checkbox';checkbox.checked=option.selected;checkbox.disabled=option.disabled;checkbox.setAttribute('aria-label',name);
+  text.className='follower-multiselect-option-text';text.textContent=name;row.append(checkbox,text);optionsList.append(row);optionRows.push({option,row,checkbox});
+  checkbox.addEventListener('change',()=>{option.selected=checkbox.checked;selectElement.dispatchEvent(new Event('change',{bubbles:true}));updateSelection()});
+ });
+ allCheckbox.addEventListener('change',()=>{[...selectElement.options].forEach(option=>{option.selected=allCheckbox.checked});selectElement.dispatchEvent(new Event('change',{bubbles:true}));updateSelection()});
+ selectElement.addEventListener('change',updateSelection);
+ search.addEventListener('input',filterOptions);
+ function close(focusTrigger){panel.hidden=true;trigger.setAttribute('aria-expanded','false');if(activeMultiSelect===wrapper)activeMultiSelect=null;if(focusTrigger)trigger.focus()}
+ trigger.addEventListener('click',()=>{if(!panel.hidden){close(false);return}if(activeMultiSelect&&activeMultiSelect!==wrapper)activeMultiSelect.querySelector('.follower-multiselect-trigger').setAttribute('aria-expanded','false'),activeMultiSelect.querySelector('.follower-multiselect-panel').hidden=true;activeMultiSelect=wrapper;search.value='';filterOptions();panel.hidden=false;trigger.setAttribute('aria-expanded','true');search.focus()});
+ if(!multiSelectEventsReady){document.addEventListener('click',event=>{if(activeMultiSelect&&!activeMultiSelect.contains(event.target)){const current=activeMultiSelect;current.querySelector('.follower-multiselect-panel').hidden=true;current.querySelector('.follower-multiselect-trigger').setAttribute('aria-expanded','false');activeMultiSelect=null}});document.addEventListener('keydown',event=>{if(event.key==='Escape'&&activeMultiSelect){event.preventDefault();const current=activeMultiSelect;current.querySelector('.follower-multiselect-panel').hidden=true;current.querySelector('.follower-multiselect-trigger').setAttribute('aria-expanded','false');activeMultiSelect=null;current.querySelector('.follower-multiselect-trigger').focus()}});multiSelectEventsReady=true}
+ updateSelection();
+ const instance={wrapper};multiSelectInstances.set(selectElement,instance);return wrapper
+}
+window.initMultiSelect=initMultiSelect;
 const REPORTING_REQUIRED=new Set(['title','date_reported','client','source','bug_scope','product_module','recon_type','environment','detection_stage','bug_category','severity','priority','steps_to_reproduce','expected_result','actual_result']);
 const LIFECYCLE_EXTRA=[
  ['action_requested','Action Requested / Business Outcome','textarea'],
@@ -23,7 +72,7 @@ issueIntakeHTML=function(){let html=intakeHTMLV4();html=html.replace('Complete b
 const bindIntakeV4=bindIntake;
 bindIntake=function(form,onSubmit){bindIntakeV4(form,onSubmit);const closure=form.querySelector('[data-intake-section="closure"]');if(closure){closure.classList.add('intake-reference');const title=closure.querySelector('summary strong');if(title)title.textContent='Full-record reference: fields completed later';const note=closure.querySelector('summary small');if(note)note.textContent='Reference only here. The responsible developer or tester completes these during rectification, verification and closure.'}
  const setConditions=()=>{const get=key=>form.querySelector(`[name="${key}"]`)?.value;for(const[key,show,required]of [['last_working_version',get('regression')==='Yes',get('regression')==='Yes'],['release_blocker_reason',get('release_blocker')==='Yes',get('release_blocker')==='Yes'],['impact_assessment',get('financial_impact')==='Yes',get('financial_impact')==='Yes'],['impact_notes',get('financial_impact')==='Yes'||get('regulatory_impact')==='Yes',get('financial_impact')==='Yes'||get('regulatory_impact')==='Yes'],['data_correction_plan',get('data_correction_required')==='Yes',get('data_correction_required')==='Yes']]){const wrap=form.querySelector(`[data-workbook-key="${key}"]`),input=form.querySelector(`[name="${key}"]`);if(wrap)wrap.hidden=!show;if(input){input.required=required;input.disabled=!show}}};form.addEventListener('change',setConditions);setConditions();
- if(!clientRole()){const ownership=form.querySelector('[data-intake-section="ownership"] .intake-routing');ownership?.insertAdjacentHTML('beforeend',`<label class="field" style="margin-top:15px"><span>Additional followers / notification participants</span><select multiple name="watcher_user_ids" size="4">${state.meta.people.filter(p=>p.role!=='client').map(p=>`<option value="${p.id}">${esc(p.name)} · ${esc(p.role.replaceAll('_',' '))}</option>`).join('')}</select><small class="intake-help">Reporter, developer, testing owner and configured managers are included automatically.</small></label>`)}
+ if(!clientRole()){const ownership=form.querySelector('[data-intake-section="ownership"] .intake-routing');ownership?.insertAdjacentHTML('beforeend',`<div class="field wide follower-field"><span id="watcher-user-ids-label">Additional followers / notification participants</span><select multiple name="watcher_user_ids" aria-labelledby="watcher-user-ids-label">${state.meta.people.filter(p=>p.role!=='client').map(p=>`<option value="${p.id}">${esc(p.name)} · ${esc(p.role.replaceAll('_',' '))}</option>`).join('')}</select><small class="intake-help">Reporter, developer, testing owner and configured managers are included automatically.</small></div>`);const followerSelect=ownership?.querySelector('select[name="watcher_user_ids"]');if(followerSelect)initMultiSelect(followerSelect)}
 };
 function lifecycleField(key,data,required=false){const def=intakeFields().get(key);if(!def)return '';const id='stage-'+key;const opts=intakeOptions(def);const label=`<label for="${id}">${esc(def.label)}${required?' <span class="required-star">*</span>':''}</label>`;let input;
  if(def.type==='select')input=`<select id="${id}" name="${key}" ${required?'required':''}>${optionList(opts,data[key]||'','Choose '+def.label.toLowerCase())}</select>`;

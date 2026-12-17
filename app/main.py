@@ -34,8 +34,9 @@ DB_URL=os.environ.get('DATABASE_URL','postgresql://tracker:tracker@localhost:543
 COOKIE_SECURE=os.environ.get('COOKIE_SECURE','true').lower()=='true'
 MAX_FILE=20*1024*1024
 MFA_REQUIRED=os.environ.get('MFA_REQUIRED','true').lower()!='false'
+ALLOW_PERMANENT_PURGE=os.environ.get('ALLOW_PERMANENT_PURGE','false').lower()=='true'
 EDITORS={'super_admin','admin','product_developer','process_developer','process_designer','quality_analyst'}
-WORK_EMAIL_ERROR='Please enter a valid BancApp work email address ending with @bancapp.in.'
+WORK_EMAIL_ERROR='Please enter a valid email address.'
 WORK_EMAIL_RE=re.compile(r"[A-Z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@bancapp\.in",re.IGNORECASE)
 
 def normalize_work_email(value):
@@ -67,6 +68,10 @@ def public_user(u):
 def require_action(u,action):
     if action not in u.get('_permissions',effective(u)):raise HTTPException(403,'Your account does not have the '+action+' permission')
 
+def record_assignment(c,issue_id,user_id):
+    if user_id:
+        c.execute('INSERT INTO issue_assignment_notifications(user_id,issue_id) VALUES(%s,%s)',(user_id,issue_id))
+
 def initialize():
     with db() as c:
         c.execute('SELECT pg_advisory_xact_lock(934928)')
@@ -80,6 +85,9 @@ def initialize():
         if notification_upgrade:c.execute((ROOT/'app/migration_v6.sql').read_text())
         if not c.execute('SELECT 1 FROM schema_versions WHERE version=7').fetchone():c.execute((ROOT/'app/migration_v7.sql').read_text())
         if not c.execute('SELECT 1 FROM schema_versions WHERE version=8').fetchone():c.execute((ROOT/'app/migration_v8.sql').read_text())
+        if not c.execute('SELECT 1 FROM schema_versions WHERE version=9').fetchone():c.execute((ROOT/'app/migration_v9.sql').read_text())
+        if not c.execute('SELECT 1 FROM schema_versions WHERE version=10').fetchone():c.execute((ROOT/'app/migration_v10.sql').read_text())
+        if not c.execute('SELECT 1 FROM schema_versions WHERE version=11').fetchone():c.execute((ROOT/'app/migration_v11.sql').read_text())
         from .notification_policy import defaults as notification_defaults,PERMISSIONS as notification_permissions
         c.execute("INSERT INTO settings(key,data) VALUES('notification_policy',%s) ON CONFLICT DO NOTHING",(Jsonb(notification_defaults()),))
         lists=SEED['lists'].copy();lists['Team']=['Process Team','Product Team','QA Team']
@@ -89,11 +97,13 @@ def initialize():
                       'Sprint / Iteration':[]})
         lists.update(lifecycle.POLICY_LISTS)
         lists['Status']=list(dict.fromkeys(lists['Status']+['Ready for Deployment','Ready for Closure']))
-        # Preserve source spellings; display aliases can be reviewed by an administrator.
+        lists['Yes/No']=['Yes','No','NA']
+        # Preserve source spellings in other masters; boolean choices stay canonical.
         for field in FIELDS:
             opt=field.get('options')
             if opt:
                 lists.setdefault(opt,[])
+                if opt=='Yes/No':continue
                 for issue in SEED['issues']:
                     val=issue.get(field['key'])
                     if val and val not in lists[opt]: lists[opt].append(val)
@@ -101,6 +111,14 @@ def initialize():
                  'comparison':SEED['comparison'],'template_releases':SEED['template_releases'],'role_permissions':BASE,'mail':{'enabled':False,'transport':'graph','sender':'','manager_cc':[],'day_end_hour':18,'day_end_minute':0,'timezone':'Asia/Kolkata','app_url':''},'ai':{'provider':'retrieval','model':'','endpoint':''}}
         for k,v in initial.items(): c.execute('INSERT INTO settings(key,data) VALUES(%s,%s) ON CONFLICT DO NOTHING',(k,Jsonb(v)))
         rights=setting(c,'role_permissions')
+        for role in ['manager','product_developer','process_designer','quality_analyst','process_developer','client']:
+            if role in rights and 'delete_issue' in rights[role]:
+                rights[role].remove('delete_issue')
+        for role in ['admin','super_admin']:
+            if role not in rights:
+                rights[role]=[]
+            if 'delete_issue' not in rights[role]:
+                rights[role].append('delete_issue')
         if notification_upgrade:
             for role in ['admin','super_admin']:
                 for permission in notification_permissions:
@@ -171,7 +189,7 @@ def can_read(u,data):
     if any(v in {'All','(All tenants)'} for v in clients): return False
     return bool(set(clients)&set(u['clients']))
 def get_issue(c,issue_id,u,lock=False):
-    row=c.execute('SELECT * FROM issues WHERE id=%s'+(' FOR UPDATE' if lock else ''),(issue_id,)).fetchone()
+    row=c.execute('SELECT * FROM live_issues WHERE id=%s'+(' FOR UPDATE' if lock else ''),(issue_id,)).fetchone()
     if not row or not can_read(u,row['data']): raise HTTPException(404,'Issue not found')
     return row
 def release_map(c): return {r['id']:r['data'] for r in c.execute('SELECT * FROM releases').fetchall()}
@@ -203,9 +221,9 @@ def open_session(c,user,response):
     """Create the browser session. Called only after every required factor has succeeded."""
     token=secrets.token_urlsafe(40); csrf=secrets.token_urlsafe(32)
     c.execute('DELETE FROM sessions WHERE expires_at<now()')
-    session=c.execute('INSERT INTO sessions(token_hash,user_id,csrf,expires_at) VALUES(%s,%s,%s,%s) RETURNING created_at',(hashlib.sha256(token.encode()).hexdigest(),user['id'],csrf,datetime.now(timezone.utc)+timedelta(hours=12))).fetchone()
+    session=c.execute('INSERT INTO sessions(token_hash,user_id,csrf,expires_at) VALUES(%s,%s,%s,%s) RETURNING created_at',(hashlib.sha256(token.encode()).hexdigest(),user['id'],csrf,datetime.now(timezone.utc)+timedelta(hours=2))).fetchone()
     user['_permissions']=effective(user,setting(c,'role_permissions'))
-    response.set_cookie('tracker_session',token,httponly=True,secure=COOKIE_SECURE,samesite='strict',max_age=43200,path='/')
+    response.set_cookie('tracker_session',token,httponly=True,secure=COOKIE_SECURE,samesite='strict',max_age=7200,path='/')
     return {'user':public_user(user),'csrf':csrf,'login_time':session['created_at'].isoformat()}
 
 @app.post('/api/login')
@@ -243,7 +261,7 @@ def change_password(body:PasswordChange,u=Depends(auth)):
     with db() as c:
         c.execute('UPDATE users SET password_hash=%s,password_changed_at=now() WHERE id=%s',(hash_password(body.new_password),u['id']))
         c.execute('DELETE FROM sessions WHERE user_id=%s',(u['id'],));c.execute('DELETE FROM auth_codes WHERE user_id=%s',(u['id'],)); audit(c,u['email'],'Password changed')
-    return {'ok':True}
+    return {'ok':True,'message':'Password updated successfully'}
 
 @app.get('/api/meta')
 def meta(u=Depends(auth)):
@@ -257,7 +275,7 @@ def meta(u=Depends(auth)):
 def issues(q:str='',status:str='',client:str='',severity:str='',assigned_to:str='',review:bool=False,release:str='',open_closed:str='',sla_status:str='',request_type:str='',u=Depends(auth)):
     with db() as c:
         sla=setting(c,'sla'); releases=release_map(c)
-        rows=c.execute('SELECT * FROM issues ORDER BY created_at DESC,id DESC').fetchall()
+        rows=c.execute('SELECT * FROM live_issues ORDER BY created_at DESC,id DESC').fetchall()
         result=[]
         for row in rows:
             raw=row['data']
@@ -290,6 +308,21 @@ def dashboard(u=Depends(auth)):
             'clients':dict(Counter(x.get('client') or 'Unassigned client' for x in opened)),
             'owners':dict(Counter(x.get('assigned_to') or 'Unassigned' for x in opened)) if u['role']!='client' else {},
             'recent':data[:7]}
+
+@app.get('/api/assignments/unseen')
+def unseen_assignments(u=Depends(auth)):
+    with db() as c:
+        rows=c.execute('SELECT id,issue_id FROM issue_assignment_notifications WHERE user_id=%s AND seen_at IS NULL AND notified_at IS NULL ORDER BY id FOR UPDATE SKIP LOCKED',(u['id'],)).fetchall()
+        if rows:
+            c.execute('UPDATE issue_assignment_notifications SET notified_at=now() WHERE id=ANY(%s)',([row['id'] for row in rows],))
+        count=c.execute('SELECT count(*) AS total FROM issue_assignment_notifications WHERE user_id=%s AND seen_at IS NULL',(u['id'],)).fetchone()['total']
+    return {'count':count,'new_assignments':[{'issue_id':row['issue_id']} for row in rows]}
+
+@app.post('/api/assignments/seen')
+def mark_assignments_seen(u=Depends(auth)):
+    with db() as c:
+        c.execute('UPDATE issue_assignment_notifications SET seen_at=now() WHERE user_id=%s AND seen_at IS NULL',(u['id'],))
+    return {'ok':True,'message':'Assignments marked as seen'}
 
 @app.get('/api/issues/{issue_id}')
 def detail(issue_id:str,u=Depends(auth)):
@@ -346,11 +379,12 @@ def create_issue(body:IssueCreate,u=Depends(auth)):
             developer=workflow.user_by_id(c,developer_id)
             tester=workflow.user_by_id(c,tester_id or (u['id'] if developer['role']=='process_developer' and u['role']=='process_designer' else None))
             workflow.begin_cycle(c,data,developer,tester,u)
+            record_assignment(c,issue_id,developer['id'])
             c.execute('UPDATE issues SET data=%s WHERE id=%s',(Jsonb(data),issue_id))
         from .notifications import notify_issue
         notify_issue(c,data,'Issue created')
         audit(c,u['email'],'Issue created',issue_id,{'title':data['title']})
-        return visible(u,enrich(c,get_issue(c,issue_id,u)))
+        return {**visible(u,enrich(c,get_issue(c,issue_id,u))),'message':f'Issue #{issue_id} created successfully'}
 
 class IssueUpdate(BaseModel):
     revision:int
@@ -393,7 +427,7 @@ def update_issue(issue_id:str,body:IssueUpdate,u=Depends(auth)):
             from .notifications import notify_issue
             notify_issue(c,data,'Issue details updated')
             audit(c,u['email'],'Issue updated',issue_id,changes)
-        return visible(u,enrich(c,get_issue(c,issue_id,u)))
+        return {**visible(u,enrich(c,get_issue(c,issue_id,u))),'message':f'Issue #{issue_id} updated successfully'}
 
 class CommentBody(BaseModel):
     body:str=Field(min_length=1,max_length=20000)
@@ -410,7 +444,7 @@ def comment(issue_id:str,body:CommentBody,u=Depends(auth)):
         notify_issue(c,issue,'Internal note added' if body.internal else 'Comment added',internal=body.internal)
         c.execute('INSERT INTO comments(issue_id,user_id,body,internal) VALUES(%s,%s,%s,%s)',(issue_id,u['id'],body.body.strip(),body.internal))
         audit(c,u['email'],'Internal note added' if body.internal else 'Comment added',issue_id)
-    return {'ok':True}
+    return {'ok':True,'message':'Comment added'}
 
 @app.post('/api/issues/{issue_id}/attachments',status_code=201)
 async def attach(issue_id:str,file:UploadFile=File(...),u=Depends(auth)):
@@ -426,7 +460,92 @@ async def attach(issue_id:str,file:UploadFile=File(...),u=Depends(auth)):
         notify_issue(c,data,'Supporting attachment added')
         c.execute('INSERT INTO attachments(id,issue_id,user_id,name,content,size,category) VALUES(%s,%s,%s,%s,%s,%s,%s)',(aid,issue_id,u['id'],name,content,len(content),'media' if Path(name).suffix.lower() in {'.png','.jpg','.jpeg','.webp','.gif','.mp4','.webm','.mov'} else 'supporting_document'))
         audit(c,u['email'],'Attachment added',issue_id,{'name':name})
-    return {'id':aid,'name':name}
+    return {'id':aid,'name':name,'message':'Attachment uploaded'}
+
+class IssueDelete(BaseModel):
+    revision:int
+    reason:str
+
+@app.post('/api/issues/{issue_id}/delete')
+def delete_issue(issue_id:str,body:IssueDelete,u=Depends(auth)):
+    require_action(u,'delete_issue')
+    reason=body.reason.strip()
+    if len(reason)<10:raise HTTPException(422,'Deletion reason must be at least 10 characters')
+    with db() as c:
+        row=c.execute('SELECT * FROM issues WHERE id=%s AND deleted_at IS NULL FOR UPDATE',(issue_id,)).fetchone()
+        if not row:raise HTTPException(404,'Issue not found')
+        if row['revision']!=body.revision:raise HTTPException(409,'Another user updated this issue. Reload before deleting.')
+        c.execute('UPDATE issues SET is_deleted=true,deleted_at=now(),deleted_by=%s,delete_reason=%s,revision=revision+1,updated_at=now() WHERE id=%s',(u['id'],reason,issue_id))
+        c.execute('UPDATE knowledge_articles SET active=false,updated_at=now() WHERE issue_id=%s',(issue_id,))
+        c.execute("UPDATE notification_deliveries d SET status='suppressed',outbox_id=NULL FROM notification_events e WHERE d.event_id=e.id AND e.issue_id=%s AND d.status IN ('pending','queued','retry','sending')",(issue_id,))
+        cancelled=c.execute("UPDATE notification_outbox o SET status='cancelled',last_error=NULL WHERE o.status IN ('queued','retry') AND o.policy_metadata->>'origin'='notification_centre' AND EXISTS (SELECT 1 FROM notification_deliveries d JOIN notification_events e ON e.id=d.event_id WHERE d.outbox_id=o.id AND e.issue_id=%s) RETURNING o.id",(issue_id,)).fetchall()
+        if cancelled:
+            c.execute("UPDATE notification_deliveries SET status='suppressed',outbox_id=NULL WHERE outbox_id=ANY(%s)",([row['id'] for row in cancelled],))
+        audit(c,u['email'],'Issue deleted',issue_id,{'reason':reason,'revision':row['revision']+1})
+        deleted=c.execute('SELECT revision FROM issues WHERE id=%s',(issue_id,)).fetchone()
+    return {'ok':True,'revision':deleted['revision'],'message':f'Issue #{issue_id} deleted'}
+
+class IssueRestore(BaseModel):
+    revision:int
+
+@app.post('/api/issues/{issue_id}/restore')
+def restore_issue(issue_id:str,body:IssueRestore,u=Depends(auth)):
+    require_action(u,'delete_issue')
+    with db() as c:
+        row=c.execute('SELECT * FROM issues WHERE id=%s AND deleted_at IS NOT NULL FOR UPDATE',(issue_id,)).fetchone()
+        if not row:raise HTTPException(404,'Deleted issue not found')
+        if row['revision']!=body.revision:raise HTTPException(409,'Another user updated this issue. Reload before restoring.')
+        c.execute('UPDATE issues SET is_deleted=false,deleted_at=NULL,deleted_by=NULL,delete_reason=NULL,revision=revision+1,updated_at=now() WHERE id=%s',(issue_id,))
+        from .workflow import sync_knowledge
+        sync_knowledge(c,row['data'])
+        audit(c,u['email'],'Issue restored',issue_id,{'revision':row['revision']+1})
+        restored=c.execute('SELECT revision FROM issues WHERE id=%s',(issue_id,)).fetchone()
+    return {'ok':True,'revision':restored['revision'],'message':f'Issue #{issue_id} restored'}
+
+@app.get('/api/recycle-bin')
+def recycle_bin(u=Depends(auth)):
+    require_action(u,'delete_issue')
+    with db() as c:
+        rows=c.execute("SELECT i.id,i.data,i.deleted_at,i.delete_reason,i.revision,u.name AS deleted_by_name,u.email AS deleted_by_email FROM issues i LEFT JOIN users u ON u.id=i.deleted_by WHERE i.deleted_at IS NOT NULL ORDER BY i.deleted_at DESC,i.id").fetchall()
+        items=[{'id':r['id'],'title':r['data'].get('title'),'status':r['data'].get('status'),'delete_reason':r['delete_reason'],'deleted_by':r['deleted_by_name'] or r['deleted_by_email'],'deleted_at':r['deleted_at'].isoformat(),'revision':r['revision']} for r in rows]
+    return {'items':items,'purge_enabled':ALLOW_PERMANENT_PURGE}
+
+class IssuePurge(BaseModel):
+    confirm_id:str
+
+@app.post('/api/issues/{issue_id}/purge')
+def purge_issue(issue_id:str,body:IssuePurge,u=Depends(auth)):
+    require_action(u,'delete_issue')
+    if u['role']!='super_admin':raise HTTPException(403,'Only a Super Admin may permanently purge issues')
+    if not ALLOW_PERMANENT_PURGE:raise HTTPException(403,'Permanent purge is disabled')
+    if body.confirm_id!=issue_id:raise HTTPException(422,'confirm_id must exactly match the issue ID')
+    with db() as c:
+        row=c.execute('SELECT id,data,deleted_at,revision FROM issues WHERE id=%s FOR UPDATE',(issue_id,)).fetchone()
+        if not row:raise HTTPException(404,'Issue not found')
+        if row['deleted_at'] is None:raise HTTPException(422,'Only soft-deleted issues can be permanently purged')
+
+        c.execute('DELETE FROM chatbot_feedback WHERE issue_id=%s',(issue_id,))
+
+        event_ids=c.execute('SELECT id FROM notification_events WHERE issue_id=%s',(issue_id,)).fetchall()
+        if event_ids:
+            ids=[r['id'] for r in event_ids]
+            outbox_ids=c.execute('SELECT DISTINCT outbox_id FROM notification_deliveries WHERE event_id=ANY(%s) AND outbox_id IS NOT NULL',(ids,)).fetchall()
+            c.execute('DELETE FROM notification_deliveries WHERE event_id=ANY(%s)',(ids,))
+            c.execute('DELETE FROM notification_events WHERE id=ANY(%s)',(ids,))
+            if outbox_ids:
+                ids=[r['outbox_id'] for r in outbox_ids]
+                c.execute("DELETE FROM notification_outbox o WHERE o.id=ANY(%s) AND NOT EXISTS (SELECT 1 FROM notification_deliveries d WHERE d.outbox_id=o.id)",(ids,))
+        c.execute("DELETE FROM notification_outbox o WHERE o.status IN ('cancelled','suppressed','sent','dead') AND NOT EXISTS (SELECT 1 FROM notification_deliveries d WHERE d.outbox_id=o.id)")
+
+        c.execute('DELETE FROM sla_breaches WHERE issue_id=%s',(issue_id,))
+        c.execute('DELETE FROM issue_events WHERE issue_id=%s',(issue_id,))
+        c.execute('DELETE FROM work_cycles WHERE issue_id=%s',(issue_id,))
+        c.execute('DELETE FROM knowledge_articles WHERE issue_id=%s',(issue_id,))
+        c.execute('DELETE FROM comments WHERE issue_id=%s',(issue_id,))
+        c.execute('DELETE FROM attachments WHERE issue_id=%s',(issue_id,))
+        c.execute('DELETE FROM issues WHERE id=%s',(issue_id,))
+        audit(c,u['email'],'Issue permanently purged',issue_id,{'deleted_at':row['deleted_at'].isoformat(),'revision':row['revision']})
+    return {'ok':True}
 
 @app.get('/api/attachments/{attachment_id}')
 def attachment(attachment_id:uuid.UUID,u=Depends(auth)):
@@ -470,7 +589,7 @@ def save_release(release_id:str,body:ReleaseBody,u=Depends(auth)):
         if body.actual_date and body.actual_date>business_date():raise HTTPException(422,'Actual release date cannot be in the future')
         if body.status=='Released' and not body.actual_date:raise HTTPException(422,'Actual release date is required for a released version')
         if body.status=='Released' and (not old or old['data'].get('status')!='Released'):
-            blockers=c.execute("SELECT id FROM issues WHERE data->>'target_fix_release'=%s AND coalesce(data->>'status','') != ALL(%s) AND NOT (data->>'status'=ANY(ARRAY['Ready for Deployment','Ready for Closure']) AND data->>'qa_passed_at' IS NOT NULL) AND (data->>'release_blocker'='Yes' OR data->>'severity'=ANY(%s))",(release_id,list(TERMINAL),['S1 - Critical','S2 - High'])).fetchall()
+            blockers=c.execute("SELECT id FROM live_issues WHERE data->>'target_fix_release'=%s AND coalesce(data->>'status','') != ALL(%s) AND NOT (data->>'status'=ANY(ARRAY['Ready for Deployment','Ready for Closure']) AND data->>'qa_passed_at' IS NOT NULL) AND (data->>'release_blocker'='Yes' OR data->>'severity'=ANY(%s))",(release_id,list(TERMINAL),['S1 - Critical','S2 - High'])).fetchall()
             if blockers:raise HTTPException(422,'Release is blocked by open issues: '+', '.join(r['id'] for r in blockers))
         data=body.model_dump(mode='json',exclude={'revision'})
         if old:c.execute('UPDATE releases SET data=%s,revision=revision+1,updated_at=now() WHERE id=%s',(Jsonb(data),release_id))
@@ -523,7 +642,7 @@ def save_setting(key:str,body:SettingsBody,u=Depends(auth)):
     if key=='lists':
         if not isinstance(body.data,dict):raise HTTPException(422,'Lists must be an object')
         for k,v in body.data.items():
-            if not isinstance(k,str) or not isinstance(v,list) or any(not isinstance(s,str) or not s.strip() or len(s)>200 for s in v) or len(set(v))!=len(v):raise HTTPException(422,'Each master must contain unique, non-empty strings')
+            if not isinstance(k,str) or not isinstance(v,list) or any(not isinstance(s,str) or not s.strip() or len(s)>200 for s in v) or len({s.strip().casefold() for s in v})!=len(v):raise HTTPException(422,'Each master must contain unique, non-empty strings')
         if any(x not in body.data.get('Status',[]) for x in ['New','In Progress','In QA','Closed','Reopened','Ready for Deployment','Ready for Closure','Duplicate']):raise HTTPException(422,'Retain the five states used by the enforced workflow')
     else:
         if not isinstance(body.data,list) or len(body.data)!=4:raise HTTPException(422,'Keep all four severity rules')

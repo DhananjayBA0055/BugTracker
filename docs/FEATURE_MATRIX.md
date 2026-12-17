@@ -21,6 +21,8 @@
 | Bug library with mandatory developer resolution/RCA | Generated on tester-verified closure | Reopening withdraws article; UI and XLSX/PDF exports |
 | Unique bug number | PostgreSQL sequence and unique key | Existing BUG-0001 to BUG-0099 retained |
 | Future clients and current L1 chatbot | Client roles, approved article visibility and cited assistant | Retrieval works now; model-generated answers require configured Azure OpenAI/OpenAI |
+| Soft delete and recycle bin | Admin/Super Admin permission `delete_issue`; reason and exact-ID confirmation | Deleted rows remain recoverable; live issue views, SLA, notifications and attachment access exclude them |
+| Permanent purge | Disabled by default; Super Admin plus `ALLOW_PERMANENT_PURGE=true` | Exact issue-ID confirmation; dependent issue data is removed in a transaction; audit history remains |
 
 Knowledge growth means that newly verified resolutions are indexed for retrieval. It is not unsupervised model retraining. Existing imported closed records without developer-authored resolution/RCA remain historical records rather than automatically approved training articles.
 

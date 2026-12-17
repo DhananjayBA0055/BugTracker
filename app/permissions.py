@@ -1,7 +1,7 @@
 """Explicit business roles. UI visibility never replaces these server checks."""
 ROLES=['super_admin','admin','manager','product_developer','process_designer','quality_analyst','process_developer','client']
 TEAMS=['Process Team','Product Team','QA Team']
-PERMISSIONS=['raise','edit','reassign','fix','test_close','comment','attach','reports','performance','manage_users','manage_masters','manage_integrations','manage_releases','publish_knowledge','manage_rights','manage_notifications','edit_notification_templates','manage_notification_overrides']
+PERMISSIONS=['raise','edit','delete_issue','reassign','fix','test_close','comment','attach','reports','performance','manage_users','manage_masters','manage_integrations','manage_releases','publish_knowledge','manage_rights','manage_notifications','edit_notification_templates','manage_notification_overrides']
 BASE={
  'super_admin':PERMISSIONS,
  'admin':PERMISSIONS,

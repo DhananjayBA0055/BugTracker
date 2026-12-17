@@ -161,6 +161,26 @@ Owner: designated QA for product work; designated Process Designer for process w
 4. If the issue recurs or acceptance is invalidated, the designated tester reopens it with evidence. Current-cycle verification/deployment evidence is reset as applicable, the reopen count increases and the knowledge article is withdrawn until reverified. Earlier cycles remain auditable.
 5. Reverification/resubmission resets external knowledge approval. Admin must review and approve client publication again.
 
+# SOP: soft delete, restore and permanent purge
+
+Only accounts with the `delete_issue` permission may delete or restore issues. Admin and Super Admin receive this permission by default. Manager, developer, designer, analyst and client roles do not receive it unless explicitly configured outside the default role policy.
+
+To soft-delete an issue:
+
+1. Open the issue and select **Delete issue**.
+2. Enter a deletion reason of at least 10 characters.
+3. Type the exact issue ID to confirm.
+4. The issue remains in PostgreSQL but is hidden from live issue detail, register, dashboard, release blockers, SLA scans, notifications and attachment access.
+
+To restore an issue:
+
+1. Open **Administration → Recycle bin**.
+2. Review the issue ID, title, status, delete reason, deleting user and deletion timestamp.
+3. Select **Restore** and confirm the restore action.
+4. Verify that the issue reappears in the live register. Closed issues with valid resolution and RCA evidence also return to the knowledge library.
+
+Permanent purge is disabled by default. It requires `ALLOW_PERMANENT_PURGE=true`, the `delete_issue` permission, a Super Admin account and the exact issue ID. Before enabling purge or purging a real issue, take and verify a PostgreSQL backup. Purge removes the issue and dependent feedback, notification, SLA, event, work-cycle, knowledge, comment and attachment records in one transaction. Audit rows are retained. Issue sequences are not reset, so issue IDs are never reused.
+
 # SOP: attachments and supporting documents
 
 | Category | Formats | Limit |

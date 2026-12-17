@@ -144,21 +144,22 @@ def edit_master(lists,group,operation,value,new_value='',replacement=None):
     if group not in lists:raise HTTPException(422,'Unknown dropdown group')
     values=lists[group]
     if operation=='modify' and replacement is not None:
-        if any(not isinstance(x,str) or not x.strip() or len(x)>200 for x in replacement) or len(set(replacement))!=len(replacement):raise HTTPException(422,'Use unique nonempty values, one per line')
-        protected=set(values) if group in {'Severity','Yes/No','Team','Issue Type'} else set(values)&{'New','In Progress','In QA','Closed','Reopened','Ready for Deployment','Ready for Closure','Duplicate'} if group=='Status' else set()
+        if any(not isinstance(x,str) or not x.strip() or len(x)>200 for x in replacement) or len({x.strip().casefold() for x in replacement})!=len(replacement):raise HTTPException(422,'Use unique nonempty values, one per line')
+        protected=set(values) if group in {'Severity','Yes/No','Issue Type'} else set(TEAMS) if group=='Team' else set(values)&{'New','In Progress','In QA','Closed','Reopened','Ready for Deployment','Ready for Closure','Duplicate'} if group=='Status' else set()
         if not protected<=set(replacement):raise HTTPException(422,'Required workflow and request-type values cannot be removed')
         lists[group]=replacement;return lists
     if operation=='modify':operation='rename'
     if operation=='add':
-        if not value or value in values:raise HTTPException(422,'New dropdown value must be unique and nonempty')
+        if not value or any(existing.strip().casefold()==value.strip().casefold() for existing in values):raise HTTPException(422,'New dropdown value must be unique and nonempty')
         values.append(value)
     elif operation in {'delete','rename'}:
         if value not in values:raise HTTPException(422,'Dropdown value not found')
         if group=='Status' and value in {'New','In Progress','In QA','Closed','Reopened','Ready for Deployment','Ready for Closure','Duplicate'}:raise HTTPException(422,'This state is required by the enforced workflow')
-        if group in {'Severity','Yes/No','Team'}:raise HTTPException(422,'This policy list is structural; use SLA settings or user-team controls')
+        if group in {'Severity','Yes/No'}:raise HTTPException(422,'This policy list is structural; use its dedicated settings')
+        if group=='Team' and value in TEAMS:raise HTTPException(422,'Required team values cannot be removed or renamed')
         if operation=='delete':values.remove(value)
         else:
-            if not new_value or new_value in values:raise HTTPException(422,'Replacement value must be unique and nonempty')
+            if not new_value or any(existing!=value and existing.strip().casefold()==new_value.strip().casefold() for existing in values):raise HTTPException(422,'Replacement value must be unique and nonempty')
             values[values.index(value)]=new_value
     else:raise HTTPException(422,'Operation must be add, rename or delete')
     return lists

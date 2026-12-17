@@ -58,6 +58,19 @@ python scripts/backup.py --output /secure/location/tracker-preupgrade.dump
 
 The helper creates a custom-format PostgreSQL dump, refuses overwriting an existing output and removes incomplete output on failure. The dump includes attachments, users/password hashes, encrypted secrets, settings, pending mail, knowledge and audit history. Copy it to protected off-host storage, encrypt at rest and retain the matching SETTINGS_ENCRYPTION_KEY separately. Keep application version/source and proxy/configuration recovery material. Backups are not encrypted by this script. Caddy certificates are in separate volumes and can normally be reissued; preserve them if your recovery plan requires it. No backup schedule/retention agent is installed automatically.
 
+## Permanent issue purge
+
+Permanent purge is disabled by default. Set `ALLOW_PERMANENT_PURGE=true` in the application environment only after an explicit operational and recovery approval. The Compose files pass this variable to the app, and the recycle bin displays Purge controls only when the server reports that it is enabled.
+
+Before enabling the purge flag or purging a real issue:
+
+1. Take a PostgreSQL backup with `python scripts/backup.py --output /secure/location/tracker-before-purge.dump`.
+2. Verify the dump exists, has the expected size and can be restored in an isolated recovery environment.
+3. Confirm that the issue is soft-deleted and that the operator is a Super Admin.
+4. Complete the exact-ID confirmation in the recycle bin.
+
+Purge cannot be performed by Admin users or when the environment flag is false. Issue IDs are never reused because database sequences are not reset.
+
 ## Recovery rehearsal / disaster recovery
 
 Use an isolated project/host and a copy of the application folder. Supply the original encryption key. Use a distinct APP_PORT if the live stack is on the same host. Never run tests or recovery against the live database.

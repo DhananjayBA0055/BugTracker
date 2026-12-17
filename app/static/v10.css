@@ -1,0 +1,7 @@
+.delete-confirm,.recycle-confirm{display:grid;gap:14px}
+.delete-confirm .field,.recycle-confirm .field{margin:0}
+.delete-confirm .warning,.recycle-confirm .warning{padding:12px;border:1px solid #efc7c2;border-radius:8px;background:#fff4f2;color:#8e3d36}
+.recycle-table .muted{line-height:1.5}
+.recycle-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.btn.danger{background:#a64b43;border-color:#a64b43;color:#fff}
+.btn.danger:hover{background:#8e3d36}

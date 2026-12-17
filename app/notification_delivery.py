@@ -40,7 +40,7 @@ def process(c,now=None):
     groups={}
     for row in pending:
         person=c.execute('SELECT * FROM users WHERE id=%s AND active=true',(row['user_id'],)).fetchone()
-        issue=c.execute('SELECT data FROM issues WHERE id=%s',(row['issue_id'],)).fetchone() if row['issue_id'] else None
+        issue=c.execute('SELECT data FROM live_issues WHERE id=%s',(row['issue_id'],)).fetchone() if row['issue_id'] else None
         if not person or row['internal'] and person['role']=='client' or issue and not can_read(person,issue['data']):
             c.execute("UPDATE notification_deliveries SET status='suppressed' WHERE event_id=%s AND user_id=%s",(row['event_id'],row['user_id']));continue
         rule=policy.effective_rule(settings,person,row['event_type']);frequency=rule['frequency']

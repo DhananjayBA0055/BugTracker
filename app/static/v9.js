@@ -59,12 +59,9 @@ document.addEventListener('keydown',e=>{
 });
 
 async function call(path,body){
-  const r=await fetch(path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin'});
-  const data=await r.json().catch(()=>({}));
-  if(!r.ok){let m=data.detail;if(Array.isArray(m))m=m.map(x=>x.msg).join('; ');const e=new Error(typeof m==='string'&&m?m:'The server could not complete this request');e.status=r.status;throw e}
-  return data;
+  return api(path.replace(/^\/api/,''),body===undefined?{}:{method:'POST',body:JSON.stringify(body)});
 }
-const EMAIL_ERROR='Please enter a valid BancApp work email address ending with @bancapp.in.';
+const EMAIL_ERROR='Please enter a valid email address.';
 const validEmail=v=>/^[a-z0-9!#$%&'*+\/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+\/=?^_`{|}~-]+)*@bancapp\.in$/i.test(String(v||'').trim());
 const group4=s=>String(s||'').replace(/(.{4})/g,'$1 ').trim();
 
@@ -140,7 +137,7 @@ function startCooldown(fresh=true){
 }
 
 /* ---------- flow ---------- */
-async function finish(r){state.user=r.user;state.csrf=r.csrf;state.loginTime=r.login_time;state.meta=await api('/meta');await loadData();await renderPage()}
+async function finish(r){state.user=r.user;state.csrf=r.csrf;state.loginTime=r.login_time;state.meta=await api('/meta');await loadData();await renderPage();const issueId=new URLSearchParams(window.location.search||'').get('issue');if(issueId)await openIssue(issueId)}
 async function afterFirstFactor(r){
   if(r.user)return finish(r);                                     // MFA switched off by the administrator
   auth.challenge=r.challenge;auth.method=r.method;auth.recovery=false;auth.enroll=null;
@@ -155,17 +152,17 @@ function expired(e){
 }
 async function sendCode(purpose,button){
   const email=($('#a-email')?.value||auth.email).trim().toLowerCase();
-  if(!validEmail(email))return showError(EMAIL_ERROR);
+  if(!validEmail(email)){showError(EMAIL_ERROR);showToast('warning','Please fill in the required fields');return}
   auth.email=email;
   if(purpose==='login'&&!auth.options.email_codes||purpose==='reset'&&!auth.options.password_reset)
     return showError('Email delivery is not set up yet. Ask your workspace administrator to enable it, or to reset your password.');
   busy(button,true,'Sending…');
-  try{await call(purpose==='login'?'/api/auth/email-code/request':'/api/auth/password/forgot',{email});go(purpose==='login'?'emailcode':'reset');startCooldown()}
+  try{const result=await call(purpose==='login'?'/api/auth/email-code/request':'/api/auth/password/forgot',{email});go(purpose==='login'?'emailcode':'reset');showToast('info',result.message|| (purpose==='login'?'Verification code sent to your email':'Password reset link sent to your email'));startCooldown()}
   catch(e){showError(e.message);busy(button,false)}
 }
 async function resend(){
   const b=$('#a-resend');if(!b||b.disabled)return;busy(b,true,'Sending…');
-  try{await call(auth.view==='reset'?'/api/auth/password/forgot':'/api/auth/email-code/request',{email:auth.email});showError('');startCooldown()}
+  try{const result=await call(auth.view==='reset'?'/api/auth/password/forgot':'/api/auth/email-code/request',{email:auth.email});showError('');showToast('info',result.message|| (auth.view==='reset'?'Password reset link sent to your email':'Verification code sent to your email'));startCooldown()}
   catch(e){showError(e.message)}finally{busy(b,false);startCooldown()}
 }
 
@@ -192,7 +189,7 @@ function wire(){
   const resendButton=$('#a-resend');if(resendButton){resendButton.onclick=resend;if(auth.resendAt>Date.now())startCooldown(false)}
   const saved=$('#a-saved');if(saved){saved.onchange=()=>{$('#a-continue').disabled=!saved.checked};$('#a-continue').onclick=async e=>{busy(e.target,true,'Opening workspace…');try{await finish(auth.session)}catch(err){showError(err.message);busy(e.target,false)}}}
   if(!form)return;
-  form.onsubmit=async ev=>{ev.preventDefault();showError('');const button=$('button[type="submit"]',form);
+  form.onsubmit=async ev=>{ev.preventDefault();showError('');const missing=[...form.querySelectorAll('[required]')].find(field=>field.type==='checkbox'?!field.checked:!String(field.value||'').trim());if(missing){showError('Please fill in the required fields');showToast('warning','Please fill in the required fields');missing.focus();return}const button=$('button[type="submit"]',form);
     try{busy(button,true,'Checking…');await submit(button)}catch(e){expired(e);busy(button,false)}};
 }
 
@@ -216,8 +213,9 @@ async function submit(button){
     const a=$('#a-new').value,b=$('#a-new2').value;
     if(a.length<12){busy(button,false);return showError('Use at least 12 characters for the new password')}
     if(a!==b){busy(button,false);return showError('The two passwords do not match')}
-    await call('/api/auth/password/reset',{email:auth.email,code:val('a-code'),new_password:a});
+    const result=await call('/api/auth/password/reset',{email:auth.email,code:val('a-code'),new_password:a});
     auth.noticeKind='ok';go('credentials',{mode:'password',notice:'Password updated. Sign in with your new password. You will still need your Authenticator code.'});
+    showToast('success',result.message||'Password updated successfully');
   }
 }
 
@@ -239,6 +237,7 @@ function download(name,text){const url=URL.createObjectURL(new Blob([text],{type
 loginPage=function(){
   Object.assign(auth,{view:'credentials',mode:'password',challenge:'',enroll:null,session:null,codes:[],recovery:false});
   paint();
+  consumeFlashToast();
   call('/api/auth/options').then(o=>{auth.options=o;if(auth.view==='credentials')paint()}).catch(()=>{});
 };
 

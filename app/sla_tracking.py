@@ -9,7 +9,7 @@ def record_breaches(c,now=None):
     now=now or datetime.now(timezone.utc)
     zone=ZoneInfo(os.environ.get('APP_TIMEZONE','Asia/Kolkata'))
     sla=c.execute("SELECT data FROM settings WHERE key='sla'").fetchone()['data']
-    for row in c.execute('SELECT id,data FROM issues').fetchall():
+    for row in c.execute('SELECT id,data FROM live_issues').fetchall():
         d=row['data']
         if kind(d)!='Bug':continue
         result=calculate(d,sla,{},now.astimezone(zone).date())

@@ -19,7 +19,7 @@ INVALID_EMAILS = [
     '.dhananjay@bancapp.in',
     'dhananjay..pratap@bancapp.in',
 ]
-ERROR = 'Please enter a valid BancApp work email address ending with @bancapp.in.'
+ERROR = 'Please enter a valid email address.'
 client = TestClient(main.app)
 
 

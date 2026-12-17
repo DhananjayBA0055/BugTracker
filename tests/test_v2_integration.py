@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from cryptography.fernet import Fernet
 from openpyxl import load_workbook
+from psycopg.types.json import Jsonb
 from app.permissions import BASE
 
 pytestmark=pytest.mark.skipif(not os.environ.get('TEST_DATABASE_URL'),reason='Requires disposable PostgreSQL')
@@ -592,6 +593,108 @@ def test_mfa_can_be_switched_off_for_legacy_deployments(mfa,monkeypatch):
     new_user(mfa,'No Mfa');monkeypatch.setattr(mfa['m'],'MFA_REQUIRED',False);client=fresh(mfa)
     r=password_login(client,'no.mfa@bancapp.in');assert r.status_code==200 and r.json()['user']['email']=='no.mfa@bancapp.in' and 'mfa' not in r.json()
     assert client.get('/api/auth/options').json()['mfa_required'] is False
+
+def test_soft_delete_restore_recycle_bin_and_new_ids(env,monkeypatch):
+    m=env['main']
+    b=create(env)
+    issue_id=b['bug_id']
+    url='/api/issues/'+issue_id
+
+    unauthorized=env['clients']['process_designer']
+    assert unauthorized.post(url+'/delete',json={'revision':b['revision'],'reason':'This reason is long enough'}).status_code==403
+
+    admin=env['clients']['admin']
+    assert admin.post(url+'/delete',json={'revision':b['revision'],'reason':'short'}).status_code==422
+    assert admin.post(url+'/delete',json={'revision':b['revision']+50,'reason':'This reason is long enough'}).status_code==409
+    r=admin.post(url+'/delete',json={'revision':b['revision'],'reason':'Duplicate record; awaiting verified cleanup'});assert r.status_code==200,r.text
+    deleted_revision=r.json()['revision']
+    with m.db() as c:assert c.execute('SELECT is_deleted FROM issues WHERE id=%s',(issue_id,)).fetchone()['is_deleted'] is True
+    assert admin.get(url).status_code==404
+    assert all(x['bug_id']!=issue_id for x in admin.get('/api/issues').json()['items'])
+    assert all(x['bug_id']!=issue_id for x in admin.get('/api/dashboard').json()['recent'])
+
+    recycle=admin.get('/api/recycle-bin');assert recycle.status_code==200,recycle.text
+    item=next(x for x in recycle.json()['items'] if x['id']==issue_id)
+    assert item['delete_reason']=='Duplicate record; awaiting verified cleanup'
+    assert item['deleted_by'] and item['deleted_at'] and item['revision']==deleted_revision
+
+    assert admin.post(url+'/restore',json={'revision':deleted_revision+1}).status_code==409
+    r=admin.post(url+'/restore',json={'revision':deleted_revision});assert r.status_code==200,r.text
+    assert r.json()['message']==f'Issue #{issue_id} restored'
+    with m.db() as c:assert c.execute('SELECT is_deleted FROM issues WHERE id=%s',(issue_id,)).fetchone()['is_deleted'] is False
+    assert admin.get(url).status_code==200
+    assert any(x['bug_id']==issue_id for x in admin.get('/api/issues').json()['items'])
+
+    new_issue=create(env)
+    assert new_issue['bug_id']!=issue_id
+
+def test_delete_permission_migration_and_role_defaults(env):
+    m=env['main']
+    with m.db() as c:
+        cols={r['column_name'] for r in c.execute("SELECT column_name FROM information_schema.columns WHERE table_name='issues'").fetchall()}
+        assert {'is_deleted','deleted_at','deleted_by','delete_reason'}<=cols
+        assert c.execute("SELECT 1 FROM schema_versions WHERE version=10").fetchone()
+        rights=m.setting(c,'role_permissions')
+    assert 'delete_issue' in rights['admin']
+    assert 'delete_issue' in rights['super_admin']
+    for role in ['manager','product_developer','process_developer','process_designer','quality_analyst','client']:
+        assert 'delete_issue' not in rights[role]
+
+def test_assignment_notifications_are_per_user_and_once(env):
+    developer=env['clients']['product_developer']
+    developer.post('/api/assignments/seen')
+    b=create(env)
+    first=developer.get('/api/assignments/unseen');assert first.status_code==200
+    assert first.json()['count']>=1
+    assert any(item['issue_id']==b['bug_id'] for item in first.json()['new_assignments'])
+    second=developer.get('/api/assignments/unseen');assert second.status_code==200
+    assert all(item['issue_id']!=b['bug_id'] for item in second.json()['new_assignments'])
+    assert env['clients']['manager'].get('/api/assignments/unseen').json()['count']==0
+    assert developer.post('/api/assignments/seen').status_code==200
+    assert developer.get('/api/assignments/unseen').json()['count']==0
+
+def test_v10_migration_preserves_existing_issue_data(env):
+    m=env['main']
+    with m.db() as c:
+        c.execute('CREATE SCHEMA migration_v9_check')
+        c.execute('SET LOCAL search_path TO migration_v9_check')
+        c.execute((m.ROOT/'app/schema.sql').read_text())
+        for sql in ['migration_v2.sql','migration_v3.sql','migration_v4.sql','migration_v5.sql','migration_v6.sql']:
+            c.execute((m.ROOT/'app'/sql).read_text())
+        c.execute("INSERT INTO issues(id,data,revision) VALUES('BUG-TEST',%s,7)",(Jsonb({'bug_id':'BUG-TEST','title':'Preserved issue'}),))
+        c.execute((m.ROOT/'app/migration_v9.sql').read_text())
+        c.execute((m.ROOT/'app/migration_v10.sql').read_text())
+        row=c.execute("SELECT id,data,revision,is_deleted,deleted_at,deleted_by,delete_reason FROM issues WHERE id='BUG-TEST'").fetchone()
+        assert row['data']['title']=='Preserved issue'
+        assert row['revision']==7
+        assert row['is_deleted'] is False and row['deleted_at'] is None and row['deleted_by'] is None and row['delete_reason'] is None
+        assert c.execute("SELECT 1 FROM live_issues WHERE id='BUG-TEST'").fetchone()
+        assert c.execute("SELECT 1 FROM schema_versions WHERE version=10").fetchone()
+        c.execute('SET LOCAL search_path TO public')
+        c.execute('DROP SCHEMA migration_v9_check CASCADE')
+
+def test_purge_defaults_and_guards(env,monkeypatch):
+    m=env['main']
+    monkeypatch.setattr(m,'ALLOW_PERMANENT_PURGE',False)
+    b=create(env)
+    issue_id=b['bug_id'];url='/api/issues/'+issue_id
+    admin=env['clients']['admin']
+    super_admin=env['admin']
+
+    r=admin.post(url+'/delete',json={'revision':b['revision'],'reason':'Purge guard test record'});assert r.status_code==200,r.text
+    deleted_revision=r.json()['revision']
+    recycle=admin.get('/api/recycle-bin').json()
+    assert recycle['purge_enabled'] is False
+    assert admin.post(url+'/purge',json={'confirm_id':issue_id}).status_code==403
+    assert super_admin.post(url+'/purge',json={'confirm_id':'WRONG-ID'}).status_code==403
+
+    monkeypatch.setattr(m,'ALLOW_PERMANENT_PURGE',True)
+    assert super_admin.post(url+'/purge',json={'confirm_id':'WRONG-ID'}).status_code==422
+    r=super_admin.post(url+'/purge',json={'confirm_id':issue_id});assert r.status_code==200,r.text
+    assert super_admin.get(url).status_code==404
+    with m.db() as c:
+        assert c.execute('SELECT 1 FROM issues WHERE id=%s',(issue_id,)).fetchone() is None
+        assert c.execute("SELECT 1 FROM audit WHERE issue_id=%s AND action='Issue permanently purged'",(issue_id,)).fetchone()
 
 def test_v7_migration_is_idempotent_and_registered(env):
     m=env['main'];m.initialize();m.initialize()

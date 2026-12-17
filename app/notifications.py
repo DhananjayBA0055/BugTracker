@@ -63,7 +63,7 @@ def scheduled(c,now=None):
     now=now or datetime.now(timezone.utc);local=now.astimezone(ZoneInfo(cfg.get('timezone','Asia/Kolkata')))
     sla=get_setting(c,'sla');rels={r['id']:r['data'] for r in c.execute('SELECT * FROM releases').fetchall()}
     trays={}
-    for row in c.execute('SELECT * FROM issues').fetchall():
+    for row in c.execute('SELECT * FROM live_issues').fetchall():
         data=row['data'];d=calculate(data,sla,rels,local.date())
         if d['status'] in TERMINAL:continue
         to,cc=recipients(c,d)
@@ -104,7 +104,7 @@ def run_once(db):
                     reschedule=current['revision']!=metadata['policy_revision'] or bool(person and row['recipients']!=[person['email']])
                     latest_cc=set(cfg.get('manager_cc',[]))|set(person.get('manager_emails') or [] if person else [])
                     for event in events:
-                        issue=c.execute('SELECT data FROM issues WHERE id=%s',(event['issue_id'],)).fetchone() if event['issue_id'] else None
+                        issue=c.execute('SELECT data FROM live_issues WHERE id=%s',(event['issue_id'],)).fetchone() if event['issue_id'] else None
                         if not person or event['internal'] and person['role']=='client' or issue and not can_read(person,issue['data']):authorised=False;break
                         _,cc=recipients(c,issue['data'] if issue else {'watcher_user_ids':[person['id']]},event['internal']);latest_cc.update(cc)
                         frequency=effective_rule(current,person,event['event_type'])['frequency']

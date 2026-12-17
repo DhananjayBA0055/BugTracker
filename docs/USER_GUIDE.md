@@ -28,6 +28,20 @@ Details and Delivery & closure contain the original workbook fields. Use workflo
 
 Imported issues retain their original missing classifications and closure evidence gaps. Use Assign / reassign to link a historical record to named workflow owners before taking a new workflow action. No historical first-response timestamps are inferred.
 
+## Deleting, restoring and the recycle bin
+
+Only users with the `delete_issue` permission may delete or restore issues. This permission is enabled for Admin and Super Admin roles by default; other roles do not receive it.
+
+Open an issue and select **Delete issue**. Enter a deletion reason of at least 10 characters and type the exact issue ID to confirm. Deleted issues leave the issue register and other live issue views but remain stored for audit and recovery.
+
+In **Administration → Recycle bin**, authorized users can review deleted issue metadata and use **Restore** to bring an issue back. A still-valid closed issue is re-added to the knowledge library when restored. Permanent purge is shown only when it is enabled by the server; it is available only to Super Admins and also requires the exact issue ID for confirmation.
+
+After deleting an issue, choose **Undo** in the success toast within five seconds to restore it immediately. Otherwise it remains soft-deleted in the recycle bin until an authorized user restores or permanently purges it; no automatic purge is run.
+
+The header's **My assignments** badge counts assignments not yet viewed. New assignments produce one informational toast and a short, quiet sound when the browser permits playback. Use **Sound on/off** to save a mute preference on this device. Opening My assignments clears the badge.
+
+Success, validation, permission, session-expiry, and network messages appear as accessible toasts. Required-field validation and unsaved form changes are called out before leaving. Use **Copy issue link** in an issue to share a direct link that opens that issue after sign-in.
+
 ## Manager dashboard
 
 Use Overview, Employee performance and Reports. Click a metric to drill into issues, or an employee to inspect related work. Employee reporting includes developer assignment/attribution, response/fix/closure averages, return counts, repeated problem families, raised bugs, testing activity and current trays. Filter by team/date. Rankings require at least three measured fix cycles and should be compared within comparable work.
